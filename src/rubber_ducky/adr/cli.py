@@ -21,8 +21,8 @@ from rubber_ducky.core.cli import (
     _read_model,
     _result,
 )
-from rubber_ducky.core.lifecycle import InvalidTransition
-from rubber_ducky.core.models import EscalationSummary, ReviewResponse
+from rubber_ducky_protocol.lifecycle import InvalidTransition
+from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
 from rubber_ducky.core.persistence import PersistenceConflict, ReviewNotFound
 
 

@@ -8,8 +8,8 @@ from rubber_ducky.code.models import (
     Rebuttal,
     ReviewRequest,
 )
-from rubber_ducky.core.lifecycle import ReviewState
-from rubber_ducky.core.models import RebuttalBase, ReviewRequestBase
+from rubber_ducky_protocol.lifecycle import ReviewState
+from rubber_ducky_protocol.models import RebuttalBase, ReviewRequestBase
 from rubber_ducky.core.service import ReviewService
 
 

@@ -7,7 +7,7 @@ from rubber_ducky.core.checkpointing import (
     review_checkpoint_serializer,
     review_checkpoint_types,
 )
-from rubber_ducky.core.lifecycle import start_review
+from rubber_ducky_protocol.lifecycle import start_review
 
 
 def test_code_domain_types_extend_the_trusted_allowlist() -> None:

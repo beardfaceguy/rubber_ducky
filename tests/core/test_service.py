@@ -5,10 +5,10 @@ import pytest
 from langchain_core.runnables import RunnableLambda
 
 from rubber_ducky.core.audit import AuditLog
-from rubber_ducky.core.lifecycle import InvalidTransition, ReviewStatus
+from rubber_ducky_protocol.lifecycle import InvalidTransition, ReviewStatus
 from rubber_ducky.code.models import ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
-from rubber_ducky.core.models import ReviewResponse
+from rubber_ducky_protocol.models import ReviewResponse
 from rubber_ducky.core.persistence import PersistenceConflict, ReviewNotFound
 from rubber_ducky.core.reviewer_config import (
     ProviderDefinition,

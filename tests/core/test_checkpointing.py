@@ -5,14 +5,14 @@ import pytest
 from pydantic import BaseModel
 
 import rubber_ducky.core.checkpointing as checkpointing_module
-import rubber_ducky.core.lifecycle as lifecycle_module
-import rubber_ducky.core.models as models_module
+import rubber_ducky_protocol.lifecycle as lifecycle_module
+import rubber_ducky_protocol.models as models_module
 from rubber_ducky.core.checkpointing import (
     review_checkpoint_serializer,
     review_checkpoint_types,
 )
-from rubber_ducky.core.lifecycle import start_review
-from rubber_ducky.core.models import ReviewRequestBase
+from rubber_ducky_protocol.lifecycle import start_review
+from rubber_ducky_protocol.models import ReviewRequestBase
 
 
 class ExtensionState(BaseModel):

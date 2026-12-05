@@ -1,14 +1,15 @@
 # rubber_ducky context map
 
-Date: 2026-10-05
+Date: 2026-12-01
 
 - Review protocol vocabulary and ownership boundaries: [`CONTEXT.md`](CONTEXT.md)
 - Consequential decisions: [`docs/adr/`](docs/adr/)
 - Implementation plans: [`docs/plans/`](docs/plans/)
-- Shared protocol implementation: `src/rubber_ducky/core/`
+- Standalone distribution (models and lifecycle only): `packages/rubber-ducky-protocol/src/rubber_ducky_protocol/`
+- Application services, storage, and workflow: `src/rubber_ducky/core/`
 - Review modes: `src/rubber_ducky/code/` and
   `src/rubber_ducky/plan/`
 - Calling-agent workflow guidance: `skill/`
 
-_Anchors: `src/rubber_ducky/core/models.py::ReviewRequestBase`,
-`src/rubber_ducky/core/lifecycle.py::ReviewStatus`_
+_Anchors: `packages/rubber-ducky-protocol/src/rubber_ducky_protocol/models.py::ReviewRequestBase`,
+`packages/rubber-ducky-protocol/src/rubber_ducky_protocol/lifecycle.py::ReviewStatus`_

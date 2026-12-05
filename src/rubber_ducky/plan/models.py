@@ -4,8 +4,8 @@ from typing import Annotated
 
 from pydantic import Field, model_validator
 
-from rubber_ducky.core.lifecycle import ReviewState
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.lifecycle import ReviewState
+from rubber_ducky_protocol.models import (
     UNCHANGED,
     NonEmptyText,
     ProtocolModel,

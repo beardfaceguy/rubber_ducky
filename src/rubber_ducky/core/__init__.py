@@ -1,1 +1,1 @@
-"""Domain-agnostic review protocol engine shared by code and plan review."""
+"""Application services and orchestration shared by the review modes."""

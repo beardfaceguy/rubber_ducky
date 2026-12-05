@@ -2,7 +2,7 @@ from rubber_ducky.core.checkpointing import (
     review_checkpoint_serializer,
     review_checkpoint_types,
 )
-from rubber_ducky.core.lifecycle import start_review
+from rubber_ducky_protocol.lifecycle import start_review
 from rubber_ducky.plan.models import (
     PLAN_CHECKPOINT_TYPES,
     PlanDocument,

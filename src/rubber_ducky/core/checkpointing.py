@@ -5,8 +5,8 @@ from collections.abc import Iterable
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from rubber_ducky.core.lifecycle import ReviewState, ReviewStatus
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.lifecycle import ReviewState, ReviewStatus
+from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
     Concern,
     ConcernKind,

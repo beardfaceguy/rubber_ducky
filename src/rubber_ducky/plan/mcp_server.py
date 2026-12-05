@@ -13,8 +13,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, JsonValue
 
-from rubber_ducky.core.lifecycle import ReviewState, expected_event_type
-from rubber_ducky.core.models import EscalationSummary, ReviewResponse
+from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
+from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
 from rubber_ducky.core.reviewer_config import load_reviewer_config
 from rubber_ducky.plan.models import PlanRebuttal, PlanReviewRequest, PlanReviewState
 from rubber_ducky.plan.service import PlanReviewService

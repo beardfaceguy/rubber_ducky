@@ -16,6 +16,7 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.1.1",
     "mcp>=2.0.0",
     "pydantic>=2.13.4",
+    "rubber-ducky-protocol @ git+https://github.com/beardfaceguy/rubber_ducky.git@main#subdirectory=packages/rubber-ducky-protocol",
     "python-dotenv>=1.2.3",
 ]
 
@@ -38,6 +39,15 @@ anthropic = [
 openrouter = [
     "langchain-openrouter>=0.2.8",
 ]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.uv.workspace]
+members = ["packages/rubber-ducky-protocol"]
+
+[tool.uv.sources]
+rubber-ducky-protocol = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

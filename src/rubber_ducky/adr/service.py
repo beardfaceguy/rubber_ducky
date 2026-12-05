@@ -21,8 +21,8 @@ from rubber_ducky.core.audit import (
     AuditIdentityConflict,
     AuditLog,
 )
-from rubber_ducky.core.lifecycle import ReviewEvent, ReviewState, apply_event
-from rubber_ducky.core.models import RebuttalBase, ReviewRequestBase
+from rubber_ducky_protocol.lifecycle import ReviewEvent, ReviewState, apply_event
+from rubber_ducky_protocol.models import RebuttalBase, ReviewRequestBase
 from rubber_ducky.core.persistence import PersistenceConflict
 from rubber_ducky.core.service import ReviewService
 

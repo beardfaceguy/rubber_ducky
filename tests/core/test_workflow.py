@@ -6,8 +6,8 @@ from rubber_ducky.code.models import (
     Rebuttal,
     ReviewRequest,
 )
-from rubber_ducky.core.lifecycle import ReviewStatus
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.lifecycle import ReviewStatus
+from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
     Concern,
     ConcernKind,

@@ -2,8 +2,8 @@
 
 from typing import ClassVar
 
-from rubber_ducky.core.lifecycle import ReviewState
-from rubber_ducky.core.models import RebuttalBase, ReviewRequestBase
+from rubber_ducky_protocol.lifecycle import ReviewState
+from rubber_ducky_protocol.models import RebuttalBase, ReviewRequestBase
 from rubber_ducky.core.service import ReviewService
 from rubber_ducky.plan.models import (
     PLAN_CHECKPOINT_TYPES,

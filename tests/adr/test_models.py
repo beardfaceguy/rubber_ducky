@@ -8,7 +8,7 @@ from rubber_ducky.adr.models import (
     AdrRebuttal,
     AdrReviewRequest,
 )
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
     Disposition,
     Position,

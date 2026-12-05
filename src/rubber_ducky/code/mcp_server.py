@@ -15,8 +15,8 @@ from pydantic import BaseModel, JsonValue
 
 from rubber_ducky.code.models import CodeReviewState, Rebuttal, ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
-from rubber_ducky.core.lifecycle import ReviewState, expected_event_type
-from rubber_ducky.core.models import EscalationSummary, ReviewResponse
+from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
+from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
 from rubber_ducky.core.reviewer_config import load_reviewer_config
 
 

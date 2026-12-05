@@ -1,11 +1,12 @@
 """Concrete code-review payload models and their durable state binding."""
 
-from pydantic import Field, model_validator
+from typing import Annotated
 
-from rubber_ducky.core.lifecycle import ReviewState
-from rubber_ducky.core.models import (
+from pydantic import AfterValidator, Field, model_validator
+
+from rubber_ducky_protocol.lifecycle import ReviewState
+from rubber_ducky_protocol.models import (
     UNCHANGED,
-    NonEmptyText,
     RebuttalBase,
     ReviewRequestBase,
 )
@@ -14,10 +15,19 @@ from rubber_ducky.core.models import (
 UNCHANGED_DIFF = UNCHANGED
 
 
+def _require_diff_text(text: str) -> str:
+    if not text.strip():
+        raise ValueError("diff must contain non-whitespace text")
+    return text
+
+
+DiffText = Annotated[str, Field(min_length=1), AfterValidator(_require_diff_text)]
+
+
 class ReviewRequest(ReviewRequestBase):
     """The initial code-review request carrying the reviewed diff."""
 
-    relevant_diff: NonEmptyText
+    relevant_diff: DiffText
 
     def payload_heading(self) -> str:
         return "Relevant Code / Diff"
@@ -32,11 +42,11 @@ class ReviewRequest(ReviewRequestBase):
 class Rebuttal(RebuttalBase):
     """A code-review worker response carrying a revised diff."""
 
-    revised_diff: NonEmptyText
+    revised_diff: DiffText
 
     @model_validator(mode="after")
     def accepted_concerns_include_revised_diff(self) -> "Rebuttal":
-        if self.accepts_any_concern() and self.revised_diff == UNCHANGED_DIFF:
+        if self.accepts_any_concern() and self.is_unchanged():
             raise ValueError("accepted concerns require an actual revised diff")
         return self
 
@@ -50,7 +60,7 @@ class Rebuttal(RebuttalBase):
         return "diff"
 
     def is_unchanged(self) -> bool:
-        return self.revised_diff == UNCHANGED_DIFF
+        return self.revised_diff.strip() == UNCHANGED_DIFF
 
 
 class CodeReviewState(ReviewState):

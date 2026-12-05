@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.models import (
     UNCHANGED,
     BlockingConcernResponse,
     Disposition,

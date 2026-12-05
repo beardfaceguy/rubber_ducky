@@ -14,8 +14,8 @@ from pydantic import BaseModel
 
 from rubber_ducky.core.adapters import RejectedGeneration, ReviewerAdapter
 from rubber_ducky.core.audit import ArtifactConflict, AuditIdentityConflict, AuditLog
-from rubber_ducky.core.lifecycle import ReviewEvent, ReviewState, replay_review
-from rubber_ducky.core.models import RebuttalBase, ReviewRequestBase
+from rubber_ducky_protocol.lifecycle import ReviewEvent, ReviewState, replay_review
+from rubber_ducky_protocol.models import RebuttalBase, ReviewRequestBase
 from rubber_ducky.core.persistence import (
     PersistenceConflict,
     SqliteReviewStore,

@@ -78,13 +78,73 @@ cp -R skill/references ~/.agents/skills/references
 The domain skills link the shared protocol at `../references/review-protocol.md`,
 so keep the `references/` directory alongside them.
 
+### Install just the review protocol
+
+For claim checkers and other consumers, install the protocol rather than the CLI.
+Pin a full commit SHA rather than a branch name for reproducible installs:
+
+```bash
+uv pip install "rubber-ducky-protocol @ git+https://github.com/beardfaceguy/rubber_ducky.git@${COMMIT:?set a full commit SHA}#subdirectory=packages/rubber-ducky-protocol"
+```
+
+Import `rubber_ducky_protocol.models` for message validation and `rubber_ducky_protocol.lifecycle` for transitions and replay.
+The package depends directly only on Pydantic.
+
+For an external application install, use pip or tell uv to use published dependency metadata:
+
+```bash
+uv pip install --no-sources "rubber-ducky @ git+https://github.com/beardfaceguy/rubber_ducky.git@${APP_COMMIT:?set the full application SHA}"
+```
+
+The application's published metadata pulls the protocol from this repository's `main` branch.
+In development, the `uv` workspace override uses `packages/rubber-ducky-protocol` from the same checkout instead.
+
 ## Development
 
 ```bash
-uv sync
-uv run pytest
+uv sync --locked
+uv run --locked pytest
 uv run rubber-ducky-code --help
 ```
+
+### Resume a review created before the protocol extraction
+
+Skip this procedure for reviews created by the new version. Use it only for a known pre-extraction thread.
+The journal is authoritative. Do not add legacy paths to the serializer or delete a journal database.
+
+1. Stop all writers. Back up the entire workspace consistently, including SQLite sidecars and audit artifacts. Keep the backup untouched. Restore a separate working copy for the following checks. Stop if you cannot verify the backup or keep writers stopped.
+2. With the **old** installation, run the original mode's `status` on the **copy**. Save its successful JSON output outside the copy. Check the thread, round and open concerns. Check the audit artifact digests against their event markers. ADR `status` also checks its evidence artifacts. Stop on any mismatch, missing thread, invalid event or divergent snapshot. Do not use this procedure to bypass corruption.
+3. With the **new** installation, replay the journal on that same copy before removing any derived data. For example, run the following with `MODE`, `COPY`, `THREAD`, and `OLD_STATUS` set explicitly. Use `code`, `plan` or `adr` as `MODE`. `COPY` must refer to the restored test copy, not a running workspace.
+
+```bash
+python -I - "$MODE" "$COPY" "$THREAD" "$OLD_STATUS" <<'PY'
+import json, sys
+from pathlib import Path
+from rubber_ducky.adr.service import AdrReviewService
+from rubber_ducky.code.service import CodeReviewService
+from rubber_ducky.plan.service import PlanReviewService
+from rubber_ducky.core.persistence import sqlite_review_checkpointer
+
+mode, workspace, thread, saved = sys.argv[1:]
+root = Path(workspace).resolve(strict=True)
+if not (root / "rubber_ducky" / "reviews.sqlite").is_file():
+    raise SystemExit("Missing review database")
+service = {"adr": AdrReviewService, "code": CodeReviewService, "plan": PlanReviewService}[mode](root)
+before = json.loads(Path(saved).read_text())
+canonical = service.store.load_review(thread).model_dump(mode="json")
+if not before["ok"] or before["thread_id"] != thread or before["state"] != canonical:
+    raise SystemExit("Old state does not match the new journal replay")
+with sqlite_review_checkpointer(service.database_path, service.checkpoint_types) as saver:
+    saver.delete_thread(thread)  # Derived checkpoints and pending graph writes only.
+if service.status(thread).model_dump(mode="json") != canonical:
+    raise SystemExit("Rebuilt state differs from the journal")
+PY
+```
+
+4. Compare the complete ordered journal history, event IDs, state and audit bytes before and after. Check another thread is unchanged. If any check fails, discard the working copy and investigate. Do not overwrite newer events with a stale backup.
+5. Repeat only for known old threads that need recovery. With writers still stopped, use the verified restored workspace for service. Retain the backup. Do not submit an extra test event to a real review.
+
+Regression: set `RUBBER_DUCKY_PRE_EXTRACTION_PYTHON` to the absolute Python executable from an isolated, locked installation of commit `35ad18f7b618b6a08102b52b37cfcf91d8a13781`. Run `uv run --locked pytest -q tests/core/test_protocol_migration.py -rs`. A skip does not verify migration.
 
 ## CLI
 
@@ -102,8 +162,21 @@ rubber-ducky-code --workspace /path/to/project rebut THREAD EVENT --input rebutt
 rubber-ducky-code --workspace /path/to/project resume THREAD EVENT --input summary.json
 ```
 
-For a code review the `start` request carries a `relevant_diff` string. For a
-plan review it carries a structured `plan` instead:
+Use a fresh event ID for each `rubber-ducky-code review` command, such as `response-1`.
+The code CLI reserves `request` for the initial request in each thread. This is a `review` command check, not a store-wide ban.
+If the thread already contains the ID when the command checks it, the command exits with code 2 before calling the reviewer.
+Use `status` to inspect a response that the thread already contains.
+
+The check does not reserve a fresh ID. Two commands that first use the same ID concurrently can both call the reviewer.
+If both reach the journal, it keeps one entry. Identical responses and metadata reuse that entry (exit 0).
+Conflicting responses or metadata produce a persistence conflict (exit 4).
+
+Code review preserves the exact `relevant_diff` and `revised_diff` text so readers can verify the reviewed bytes.
+For `revised_diff`, the whole string `Unchanged — see Review Request.` is reserved, ignoring surrounding whitespace.
+The log keeps the original marker text, but the review creates no revised artifact.
+A unified diff that contains the phrase on one of its lines is still a diff.
+
+A plan review request carries a structured `plan` instead:
 
 ```json
 {

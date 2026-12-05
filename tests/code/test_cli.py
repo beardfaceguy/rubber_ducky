@@ -4,8 +4,13 @@ from io import StringIO
 from pathlib import Path
 
 import pytest
+from langchain_core.runnables import RunnableLambda
 
 from rubber_ducky.code.cli import main
+from rubber_ducky.code.models import ReviewRequest
+from rubber_ducky.code.service import CodeReviewService
+from rubber_ducky_protocol.models import ReviewResponse
+from rubber_ducky.core.reviewer_config import ReviewerModelFactory
 from rubber_ducky.core.service import ReviewService
 
 
@@ -455,6 +460,90 @@ def test_cli_unexpected_failure_is_json_with_exit_five(
         "error": "disk unavailable",
         "error_type": "OSError",
     }
+
+
+@pytest.mark.parametrize("event_id", ["request", "response-1"])
+def test_cli_review_refuses_used_event_id(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch, event_id: str
+) -> None:
+    service = CodeReviewService(tmp_path)
+    request = ReviewRequest(
+        task_id="AR-7",
+        title="CLI review",
+        proposed_solution="Reject used IDs.",
+        relevant_diff="+new",
+    )
+    service.start("thread", "cli", request)
+    if event_id != "request":
+        # Even a journaled response not yet projected to Markdown owns its ID.
+        service.store.append_event(
+            "thread", event_id,
+            ReviewResponse(round=1, position="AGREE", verdict="APPROVE"),
+        )
+        assert not service.store.is_event_audited("thread", event_id)
+    log = tmp_path / "rubber_ducky" / "AR-7-cli.md"
+    before_log = log.read_bytes()
+    before_history = service.store.load_history("thread")
+
+    def unexpected_reviewer(*args, **kwargs):
+        pytest.fail("a used ID must not call the reviewer")
+
+    monkeypatch.setattr(ReviewerModelFactory, "create", unexpected_reviewer)
+    code = main([
+        "--workspace", str(tmp_path), "review", "thread", event_id,
+        "--provider", "openai", "--model", "offline-test",
+    ])
+    assert code == 2
+    error = json.loads(capsys.readouterr().err)
+    assert error["error_type"] == "CliInputError"
+    assert repr(event_id) in error["error"] and "already used" in error["error"]
+    assert log.read_bytes() == before_log
+    assert service.store.load_history("thread") == before_history
+
+
+@pytest.mark.parametrize(("position", "expected_exit"), [("AGREE", 0), ("PARTIAL", 4)])
+def test_cli_review_duplicate_committed_during_generation(
+    tmp_path: Path,
+    capsys,
+    monkeypatch: pytest.MonkeyPatch,
+    position: str,
+    expected_exit: int,
+) -> None:
+    service = CodeReviewService(tmp_path)
+    service.start("thread", "cli", ReviewRequest(
+        task_id="AR-7", title="CLI race", proposed_solution="Record one response.",
+        relevant_diff="+new",
+    ))
+    winner = ReviewResponse(round=1, position="AGREE", verdict="APPROVE")
+
+    class RacingModel:
+        def __init__(self, metadata):
+            self.metadata = metadata
+
+        def with_structured_output(self, _schema):
+            def generate(_messages):
+                # The other writer commits after this command passes the ID check.
+                service.submit("thread", "response-1", winner, metadata=self.metadata)
+                return {"round": 1, "position": position, "verdict": "APPROVE"}
+
+            return RunnableLambda(generate)
+
+    def create(_factory, config, **_kwargs):
+        return RacingModel({**config.audit_metadata(), "validation_attempts": "1"})
+
+    monkeypatch.setattr(ReviewerModelFactory, "create", create)
+    code = main([
+        "--workspace", str(tmp_path), "review", "thread", "response-1",
+        "--provider", "openai", "--model", "offline-test",
+    ])
+    assert code == expected_exit
+    if expected_exit == 4:
+        assert json.loads(capsys.readouterr().err)["error_type"] == "PersistenceConflict"
+    (recorded,) = service.store.load_history("thread").events
+    assert recorded.event_id == "response-1"
+    assert recorded.event == winner
+    log = (tmp_path / "rubber_ducky" / "AR-7-cli.md").read_text(encoding="utf-8")
+    assert log.count('<!-- event id="response-1"') == 1
 
 
 def test_cli_review_passes_explicit_model_configuration(

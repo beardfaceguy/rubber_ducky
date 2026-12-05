@@ -7,7 +7,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from rubber_ducky.code.mcp_server import server as code_server
 from rubber_ducky.code.service import CodeReviewService
-from rubber_ducky.core.models import Concern, ConcernKind, ReviewResponse
+from rubber_ducky_protocol.models import Concern, ConcernKind, ReviewResponse
 from rubber_ducky.plan.mcp_server import server as plan_server
 from rubber_ducky.plan.service import PlanReviewService
 

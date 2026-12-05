@@ -12,8 +12,8 @@ from rubber_ducky.code.models import (
     Rebuttal,
     ReviewRequest,
 )
-from rubber_ducky.core.lifecycle import InvalidTransition, ReviewStatus
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.lifecycle import InvalidTransition, ReviewStatus
+from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
     Concern,
     ConcernKind,
@@ -81,6 +81,15 @@ def test_review_survives_store_reopen(tmp_path: Path) -> None:
 
     assert created.status is ReviewStatus.AWAITING_REVIEW_RESPONSE
     assert reopened == created
+
+
+def test_request_id_belongs_to_existing_thread_without_journal_events(tmp_path: Path) -> None:
+    store = _store(tmp_path / "reviews.sqlite")
+    assert not store.has_event_id("review-1", "request")
+    create_review(store)
+    assert store.load_history("review-1").events == ()
+    assert store.has_event_id("review-1", "request")
+    assert not store.has_event_id("review-1", "response-1")
 
 
 def test_create_review_is_idempotent_for_same_request(tmp_path: Path) -> None:

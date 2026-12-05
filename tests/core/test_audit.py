@@ -5,7 +5,7 @@ import pytest
 
 from rubber_ducky.core.audit import ArtifactConflict, ArtifactEvidence, AuditLog
 from rubber_ducky.code.models import Rebuttal, ReviewRequest
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
     Concern,
     ConcernKind,
@@ -71,29 +71,35 @@ def test_create_collision_leaves_no_new_artifact_directory(tmp_path: Path) -> No
     assert not (audit_root / "AR-3-audit-logging").exists()
 
 
-def test_append_request_records_immutable_artifact_and_hash(tmp_path: Path) -> None:
+@pytest.mark.parametrize("diff", [
+    "@@ -1,2 +1,2 @@\n-old\n+new\n \n",
+    "\r\n@@ -1 +1 @@\r\n-old\r\n+café  \r\n\r\n",
+])
+def test_append_request_records_immutable_artifact_and_hash(tmp_path: Path, diff: str) -> None:
     audit = AuditLog.create(tmp_path, task_id="AR-3", slug="audit-logging")
     request = ReviewRequest(
         task_id="AR-3",
         title="Add audit logging",
         proposed_solution="Append protocol messages and hash reviewed diffs.",
-        relevant_diff="+immutable = True",
+        relevant_diff=diff,
         known_concerns=("Filesystem writes can fail.",),
         questions=("Is the artifact evidence sufficient?",),
     )
 
-    evidence = audit.append(request)
+    evidence = audit.append(request, event_id="request")
 
     assert evidence is not None
     artifact_path = audit.log_path.parent / evidence.relative_path
-    assert artifact_path.read_text(encoding="utf-8") == request.relevant_diff
-    assert evidence.sha256 == sha256(request.relevant_diff.encode()).hexdigest()
+    assert artifact_path.read_bytes() == diff.encode()
+    assert evidence.sha256 == sha256(diff.encode()).hexdigest()
     log = audit.log_path.read_text(encoding="utf-8")
     assert (
-        f'<!-- artifact path="{evidence.relative_path}" sha256="{evidence.sha256}" -->'
+        f'<!-- event id="request" artifact path="{evidence.relative_path}" '
+        f'sha256="{evidence.sha256}" -->'
     ) in log
     assert "## Review Request — Round 1" in log
-    assert request.relevant_diff in log
+    section = f"### Relevant Code / Diff\n{diff}\n\n### Known Concerns"
+    assert section.encode() in audit.log_path.read_bytes()
 
 
 def test_append_request_must_match_audit_task(tmp_path: Path) -> None:
@@ -269,7 +275,15 @@ def test_event_id_is_rendered_as_metadata(tmp_path: Path) -> None:
     assert '<!-- event id="event-1" -->' in log
 
 
-def test_append_rebuttal_records_revised_diff_artifact(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "diff",
+    [
+        "@@ -1 +1 @@\n-old\n+new  \n",
+        "@@ -1 +1 @@\n-old\n+Unchanged — see Review Request.\n",
+        "@@ -1,2 +1,2 @@\n-old\n+new\n Unchanged — see Review Request.\n",
+    ],
+)
+def test_append_rebuttal_records_revised_diff_artifact(tmp_path: Path, diff: str) -> None:
     audit = AuditLog.create(tmp_path, task_id="AR-3", slug="audit-logging")
     rebuttal = Rebuttal(
         round=2,
@@ -281,25 +295,36 @@ def test_append_rebuttal_records_revised_diff_artifact(tmp_path: Path) -> None:
                 reason="The race is real.",
             ),
         ),
-        revised_diff="+lock.acquire()",
+        revised_diff=diff,
         new_points=(RebuttalPoint(id="R1", text="The lock is scoped narrowly."),),
         requesting=RebuttalRequest.RE_REVIEW,
     )
 
-    evidence = audit.append(rebuttal)
+    evidence = audit.append(rebuttal, event_id="rebuttal-2")
 
     assert evidence is not None
     assert evidence.relative_path.endswith("round-2-rebuttal.diff")
     artifact_path = audit.log_path.parent / evidence.relative_path
-    assert artifact_path.read_text(encoding="utf-8") == rebuttal.revised_diff
+    assert artifact_path.read_bytes() == diff.encode()
+    digest = sha256(diff.encode()).hexdigest()
+    assert evidence.sha256 == digest
+    section = f"### Revised Code / Diff\n{diff}\n\n### New Points"
+    assert section.encode() in audit.log_path.read_bytes()
     log = audit.log_path.read_text(encoding="utf-8")
+    assert (
+        f'<!-- event id="rebuttal-2" artifact path="{evidence.relative_path}" '
+        f'sha256="{digest}" -->'
+    ) in log
     assert "## Rebuttal — Round 2" in log
     assert "Re B1: ACCEPT — The race is real." in log
     assert "R1. The lock is scoped narrowly." in log
     assert "**Requesting:** RE-REVIEW" in log
 
 
-def test_unchanged_rebuttal_does_not_create_artifact(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "marker", ["Unchanged — see Review Request.\n", " \tUnchanged — see Review Request. \r\n"]
+)
+def test_unchanged_rebuttal_does_not_create_artifact(tmp_path: Path, marker: str) -> None:
     audit = AuditLog.create(tmp_path, task_id="AR-3", slug="audit-logging")
     rebuttal = Rebuttal(
         round=1,
@@ -311,7 +336,7 @@ def test_unchanged_rebuttal_does_not_create_artifact(tmp_path: Path) -> None:
                 reason="The concern does not apply.",
             ),
         ),
-        revised_diff="Unchanged — see Review Request.",
+        revised_diff=marker,
         requesting=RebuttalRequest.RE_REVIEW,
     )
 
@@ -319,9 +344,8 @@ def test_unchanged_rebuttal_does_not_create_artifact(tmp_path: Path) -> None:
 
     assert evidence is None
     assert not any(audit.artifacts_dir.iterdir())
-    assert "Unchanged — see Review Request." in audit.log_path.read_text(
-        encoding="utf-8"
-    )
+    section = f"### Revised Code / Diff\n{marker}\n\n### New Points"
+    assert section.encode() in audit.log_path.read_bytes()
 
 
 def test_append_escalation_summary_renders_operator_decision(tmp_path: Path) -> None:

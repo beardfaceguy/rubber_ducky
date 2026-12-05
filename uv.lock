@@ -6,6 +6,12 @@ resolution-markers = [
     "python_full_version < '3.14'",
 ]
 
+[manifest]
+members = [
+    "rubber-ducky",
+    "rubber-ducky-protocol",
+]
+
 [[package]]
 name = "aiosqlite"
 version = "0.22.1"
@@ -1434,6 +1440,7 @@ dependencies = [
     { name = "mcp" },
     { name = "pydantic" },
     { name = "python-dotenv" },
+    { name = "rubber-ducky-protocol" },
 ]
 
 [package.optional-dependencies]
@@ -1465,6 +1472,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.0.0" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "python-dotenv", specifier = ">=1.2.3" },
+    { name = "rubber-ducky-protocol", editable = "packages/rubber-ducky-protocol" },
 ]
 provides-extras = ["openai", "anthropic", "openrouter"]
 
@@ -1473,6 +1481,17 @@ dev = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pytest", specifier = ">=9.1.1" },
 ]
+
+[[package]]
+name = "rubber-ducky-protocol"
+version = "0.1.0"
+source = { editable = "packages/rubber-ducky-protocol" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pydantic", specifier = ">=2.13.4" }]
 
 [[package]]
 name = "sniffio"

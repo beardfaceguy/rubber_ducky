@@ -9,7 +9,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 from rubber_ducky.core.checkpointing import in_memory_review_checkpointer
-from rubber_ducky.core.lifecycle import (
+from rubber_ducky_protocol.lifecycle import (
     InvalidTransition,
     ReviewState,
     ReviewStatus,
@@ -17,7 +17,7 @@ from rubber_ducky.core.lifecycle import (
     expected_event_type,
     start_review,
 )
-from rubber_ducky.core.models import ReviewRequestBase
+from rubber_ducky_protocol.models import ReviewRequestBase
 
 
 class ReviewWorkflowState(TypedDict, total=False):

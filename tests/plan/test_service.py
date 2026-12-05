@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from rubber_ducky.core.lifecycle import ReviewStatus
-from rubber_ducky.core.models import Position, ReviewResponse, Verdict
+from rubber_ducky_protocol.lifecycle import ReviewStatus
+from rubber_ducky_protocol.models import Position, ReviewResponse, Verdict
 from rubber_ducky.plan.models import (
     PlanDocument,
     PlanReviewRequest,

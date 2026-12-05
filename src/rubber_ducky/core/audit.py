@@ -13,7 +13,7 @@ from hmac import compare_digest
 from html import escape
 from pathlib import Path
 
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.models import (
     Concern,
     EscalationSummary,
     RebuttalBase,
@@ -419,6 +419,7 @@ class AuditLog:
         with os.fdopen(
             descriptor,
             "w",
+            newline="",
             encoding="utf-8",
             errors="strict",
         ) as log_file:

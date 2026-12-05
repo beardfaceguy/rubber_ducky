@@ -14,12 +14,12 @@ from typing import Any, TextIO
 
 from pydantic import BaseModel, ValidationError
 
-from rubber_ducky.core.lifecycle import (
+from rubber_ducky_protocol.lifecycle import (
     InvalidTransition,
     ReviewState,
     expected_event_type,
 )
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.models import (
     EscalationSummary,
     RebuttalBase,
     ReviewRequestBase,
@@ -115,6 +115,7 @@ def build_main(
     request_model: type[ReviewRequestBase],
     rebuttal_model: type[RebuttalBase],
     service_factory: Callable[[Path], ReviewService],
+    require_new_review_id: bool = False,
 ) -> Callable[[Sequence[str] | None], int]:
     """Return a ``main`` bound to one domain's models and service."""
 
@@ -128,6 +129,13 @@ def build_main(
             elif arguments.command == "status":
                 state = service.status(arguments.thread_id)
             elif arguments.command == "review":
+                if require_new_review_id and service.store.has_event_id(
+                    arguments.thread_id, arguments.event_id
+                ):
+                    raise CliInputError(
+                        f"event ID {arguments.event_id!r} is already used "
+                        f"in thread {arguments.thread_id!r}"
+                    )
                 config = load_reviewer_config(
                     provider=arguments.provider,
                     model=arguments.model,

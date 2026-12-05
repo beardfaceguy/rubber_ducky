@@ -1,6 +1,6 @@
 # rubber_ducky context
 
-Date: 2026-10-06
+Date: 2026-12-01
 
 ## Vocabulary
 
@@ -10,7 +10,7 @@ Date: 2026-10-06
 - **Reviewer** — an independent agent context that challenges the artifact.
   Reviewer protocol approval is not human ADR acceptance.
 - **Review Protocol** — the domain-agnostic, three-round negotiation lifecycle
-  implemented by the shared core.
+  implemented by `rubber_ducky_protocol`.
 - **Review mode** — the typed request, rebuttal, state, CLI, MCP,
   and skill binding for one artifact kind, currently code or plan.
 - **Evidence handoff** — the immutable spec, repository revision, sources,
@@ -28,9 +28,9 @@ Date: 2026-10-06
 ## Where
 
 - Protocol values and messages:
-  `src/rubber_ducky/core/models.py`
+  `packages/rubber-ducky-protocol/src/rubber_ducky_protocol/models.py`
 - Legal transitions and terminal states:
-  `src/rubber_ducky/core/lifecycle.py`
+  `packages/rubber-ducky-protocol/src/rubber_ducky_protocol/lifecycle.py`
 - Durable journal, replay, and audit coordination:
   `src/rubber_ducky/core/persistence.py` and
   `src/rubber_ducky/core/service.py`
@@ -41,7 +41,7 @@ Date: 2026-10-06
 - Protocol guidance:
   `skill/references/review-protocol.md`
 
-_Anchors: `src/rubber_ducky/core/models.py::ReviewResponse`,
-`src/rubber_ducky/core/lifecycle.py::apply_review_response`,
+_Anchors: `packages/rubber-ducky-protocol/src/rubber_ducky_protocol/models.py::ReviewResponse`,
+`packages/rubber-ducky-protocol/src/rubber_ducky_protocol/lifecycle.py::apply_review_response`,
 `src/rubber_ducky/core/service.py::ReviewService`,
 `src/rubber_ducky/core/adapters.py::ReviewerAdapter`_

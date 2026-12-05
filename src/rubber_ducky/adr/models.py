@@ -6,8 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from rubber_ducky.core.lifecycle import ReviewState
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.lifecycle import ReviewState
+from rubber_ducky_protocol.models import (
     UNCHANGED,
     NonEmptyText,
     ProtocolModel,

@@ -7,7 +7,7 @@ from rubber_ducky.adr.models import (
     AdrReviewState,
 )
 from rubber_ducky.core.checkpointing import review_checkpoint_serializer
-from rubber_ducky.core.lifecycle import start_review
+from rubber_ducky_protocol.lifecycle import start_review
 from tests.adr.support import adr_markdown
 
 

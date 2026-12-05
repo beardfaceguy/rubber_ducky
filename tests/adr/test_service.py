@@ -17,8 +17,8 @@ from rubber_ducky.adr.service import AdrReviewService
 from rubber_ducky.adr.service import UnsupportedOperation
 from rubber_ducky.code.models import Rebuttal as CodeRebuttal
 from rubber_ducky.core.audit import ArtifactConflict, AuditLog
-from rubber_ducky.core.lifecycle import ReviewStatus
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.lifecycle import ReviewStatus
+from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
     Disposition,
     Position,

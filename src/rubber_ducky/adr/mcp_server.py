@@ -16,8 +16,8 @@ from rubber_ducky.adr.models import (
     AdrStartInput,
 )
 from rubber_ducky.adr.service import AdrReviewService
-from rubber_ducky.core.lifecycle import ReviewState, expected_event_type
-from rubber_ducky.core.models import EscalationSummary, ReviewResponse
+from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
+from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
 
 
 class ReviewToolResult(BaseModel):

@@ -9,6 +9,7 @@ main = build_main(
     request_model=ReviewRequest,
     rebuttal_model=Rebuttal,
     service_factory=CodeReviewService,
+    require_new_review_id=True,
 )
 
 

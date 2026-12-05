@@ -10,14 +10,14 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from rubber_ducky.core.checkpointing import review_checkpoint_serializer
-from rubber_ducky.core.lifecycle import (
+from rubber_ducky_protocol.lifecycle import (
     ReviewEvent,
     ReviewState,
     apply_event,
     replay_review,
     start_review,
 )
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.models import (
     EscalationSummary,
     RebuttalBase,
     ReviewRequestBase,
@@ -273,6 +273,21 @@ class SqliteReviewStore:
         self._validate_identifier(thread_id, "thread ID")
         with self._connect() as connection:
             return self._load_history(connection, thread_id)
+
+    def has_event_id(self, thread_id: str, event_id: str) -> bool:
+        """Check the initial request and journal, independent of audit progress."""
+
+        with self._connect() as connection:
+            if event_id == "request":
+                row = connection.execute(
+                    "SELECT 1 FROM reviews WHERE thread_id = ?", (thread_id,)
+                )
+            else:
+                row = connection.execute(
+                    "SELECT 1 FROM review_events WHERE thread_id = ? AND event_id = ?",
+                    (thread_id, event_id),
+                )
+            return row.fetchone() is not None
 
     def is_event_audited(self, thread_id: str, event_id: str) -> bool:
         """Return whether the audit projection committed an event."""

@@ -1,0 +1,12 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rubber-ducky-protocol"
+version = "0.1.0"
+description = "Strict review messages and deterministic negotiation rules"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["pydantic>=2.13.4"]

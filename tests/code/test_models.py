@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from rubber_ducky.code.models import Rebuttal, ReviewRequest
-from rubber_ducky.core.models import (
+from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
     Concern,
     ConcernKind,
@@ -17,6 +17,16 @@ from rubber_ducky.core.models import (
     ReviewResponse,
     Verdict,
 )
+
+
+def test_request_rejects_whitespace_only_diff() -> None:
+    with pytest.raises(ValidationError, match="relevant_diff"):
+        ReviewRequest(
+            task_id="AR-1",
+            title="Blank diff",
+            proposed_solution="Review code.",
+            relevant_diff=" \n\t",
+        )
 
 
 def test_review_request_only_allows_round_one() -> None:
@@ -206,7 +216,10 @@ def test_escalation_summary_accepts_ordered_unique_concerns() -> None:
     ]
 
 
-def test_accepting_concern_requires_revised_diff() -> None:
+@pytest.mark.parametrize(
+    "diff", ["Unchanged — see Review Request.", "Unchanged — see Review Request.\n", " \n\t"]
+)
+def test_accepting_concern_requires_revised_diff(diff: str) -> None:
     with pytest.raises(ValidationError):
         Rebuttal(
             round=1,
@@ -218,7 +231,7 @@ def test_accepting_concern_requires_revised_diff() -> None:
                     reason="The missing validation is real.",
                 ),
             ),
-            revised_diff="Unchanged — see Review Request.",
+            revised_diff=diff,
             requesting=RebuttalRequest.RE_REVIEW,
         )
 
