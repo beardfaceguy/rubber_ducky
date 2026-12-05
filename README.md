@@ -285,6 +285,16 @@ MCP clients start it automatically. The standalone `rubber-ducky-code-mcp` and
 `rubber-ducky-plan-mcp` and `rubber-ducky-adr-mcp` servers expose only their
 own toolset if you prefer to register a single review mode.
 
+To share one long-running instance between several local agents, serve it over
+streamable HTTP instead. It binds to `127.0.0.1:8765` by default; `--host`,
+`--port` and `--path` override that:
+
+```bash
+rubber-ducky-mcp --http
+```
+
+Clients that support HTTP MCP servers then connect to `http://127.0.0.1:8765/mcp`.
+
 Use the absolute path printed by `command -v rubber-ducky-mcp`. The examples
 below use `/absolute/path/to/rubber-ducky-mcp`. Merge each entry into an
 existing configuration rather than replacing unrelated servers.

@@ -76,3 +76,26 @@ def test_unified_server_runs_a_code_and_a_plan_review(tmp_path: Path) -> None:
         plan.structured_content["state"]["request"]["plan"]["objective"]
         == "Serve both toolsets."
     )
+
+
+def test_transport_defaults_to_stdio() -> None:
+    from rubber_ducky.mcp_server import transport_options
+
+    assert transport_options([]) == ("stdio", {})
+
+
+def test_http_transport_binds_localhost_by_default() -> None:
+    from rubber_ducky.mcp_server import transport_options
+
+    assert transport_options(["--http"]) == (
+        "streamable-http",
+        {"host": "127.0.0.1", "port": 8765, "streamable_http_path": "/mcp"},
+    )
+
+
+def test_http_transport_accepts_custom_port() -> None:
+    from rubber_ducky.mcp_server import transport_options
+
+    transport, options = transport_options(["--http", "--port", "9000"])
+    assert transport == "streamable-http"
+    assert options["port"] == 9000
