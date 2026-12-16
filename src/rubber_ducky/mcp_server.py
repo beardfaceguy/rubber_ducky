@@ -13,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 
 from rubber_ducky.adr import mcp_server as adr_tools
 from rubber_ducky.code import mcp_server as code_tools
+from rubber_ducky.mcp_instructions import server_instructions
 from rubber_ducky.plan import mcp_server as plan_tools
 
 DEFAULT_HOST = "127.0.0.1"
@@ -21,6 +22,7 @@ DEFAULT_PATH = "/mcp"
 
 server = MCPServer(
     name="rubber-ducky",
+    instructions=server_instructions(["code", "plan", "adr"]),
     description="Durable, protocol-validated code, plan, and ADR review",
 )
 code_tools.register_tools(server)

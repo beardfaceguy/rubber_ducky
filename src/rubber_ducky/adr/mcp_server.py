@@ -18,6 +18,7 @@ from rubber_ducky.adr.models import (
 from rubber_ducky.adr.service import AdrReviewService
 from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
 from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
+from rubber_ducky.mcp_instructions import server_instructions
 
 
 class ReviewToolResult(BaseModel):
@@ -128,31 +129,54 @@ def register_tools(target: MCPServer) -> None:
 
     target.tool(
         name="rubber_ducky_adr_start",
-        description="Start or recover a durable ADR review with exact evidence.",
+        description=(
+            "Worker: start an ADR review with the exact Proposed ADR Markdown and "
+            "its evidence file. Then run a separate, read-only reviewer and record "
+            "its response with rubber_ducky_adr_respond."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(start_review)
     target.tool(
         name="rubber_ducky_adr_status",
-        description="Load canonical ADR review status and repair its checkpoint.",
+        description=(
+            "Load an ADR review's current state and expected_event (the next step). "
+            "May repair its checkpoint, so it needs write access to the workspace."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(review_status)
     target.tool(
         name="rubber_ducky_adr_respond",
-        description="Journal and apply an independent reviewer response.",
+        description=(
+            "Record, verbatim, the response of a separate, read-only reviewer that "
+            "independently checked the ADR and its evidence. There is intentionally "
+            "no ADR generate tool: run that reviewer (for example a separate agent) "
+            "and record its response here. Never write a reviewer response yourself "
+            "for your own ADR."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(submit_review_response)
     target.tool(
         name="rubber_ducky_adr_rebut",
-        description="Journal an author rebuttal and optional revised ADR/evidence.",
+        description=(
+            "Author: answer a REVISE response with ACCEPT, DISPUTE or CLARIFY for "
+            "every blocking concern by ID. An ACCEPT carries the full revised "
+            "Proposed ADR and a new evidence file; a dispute or clarification "
+            "leaves both unchanged. Request RE-REVIEW (rounds 1-2), FINAL-POSITION "
+            "(round 3) or WITHDRAWN."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(submit_rebuttal)
     target.tool(
         name="rubber_ducky_adr_resume",
-        description="Journal an escalation summary and complete human escalation.",
+        description=(
+            "Author: record the escalation summary when round 3 ends without "
+            "APPROVE or the reviewer returns ESCALATE. The review ends as "
+            "escalated; then stop and hand the decision to the human operator."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(resume_escalation)
@@ -160,6 +184,7 @@ def register_tools(target: MCPServer) -> None:
 
 server = MCPServer(
     name="rubber-ducky-adr",
+    instructions=server_instructions(["adr"]),
     description="Durable, evidence-bound agent-to-agent ADR review",
 )
 register_tools(server)

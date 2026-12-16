@@ -15,6 +15,7 @@ from pydantic import BaseModel, JsonValue
 
 from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
 from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
+from rubber_ducky.mcp_instructions import server_instructions
 from rubber_ducky.core.reviewer_config import load_reviewer_config
 from rubber_ducky.plan.models import PlanRebuttal, PlanReviewRequest, PlanReviewState
 from rubber_ducky.plan.service import PlanReviewService
@@ -170,39 +171,65 @@ def register_tools(target: MCPServer) -> None:
 
     target.tool(
         name="rubber_ducky_plan_start",
-        description="Start or idempotently recover a durable plan review.",
+        description=(
+            "Worker: start a plan review by submitting the review request with the "
+            "actual plan document, never a summary. Then get the round-1 review "
+            "with rubber_ducky_plan_generate. Repeating the call for the same "
+            "thread returns the existing review."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(start_review)
     target.tool(
         name="rubber_ducky_plan_status",
-        description="Load canonical plan review status and repair a lagging checkpoint.",
+        description=(
+            "Load a plan review's current state and expected_event (the next step). "
+            "May repair a lagging checkpoint, so it needs write access to the "
+            "workspace."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(review_status)
     target.tool(
         name="rubber_ducky_plan_respond",
-        description="Journal and apply a reviewer response.",
+        description=(
+            "Record, verbatim, a reviewer response written by a separate, "
+            "independent reviewer (another agent or a person who did not make the "
+            "change). Never write a reviewer response yourself for your own change: "
+            "to get an independent review, call rubber_ducky_plan_generate instead."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(submit_review_response)
     target.tool(
         name="rubber_ducky_plan_generate",
         description=(
-            "Generate and apply a reviewer response with configured provider/model."
+            "Get an independent review: the configured reviewer model writes the "
+            "next reviewer response, which is validated and recorded. This is the "
+            "normal way for the worker to get each round's review. provider/model "
+            "default to rubber ducky's config."
         ),
         annotations=_IDEMPOTENT_MODEL_WRITE,
         structured_output=True,
     )(generate_review_response)
     target.tool(
         name="rubber_ducky_plan_rebut",
-        description="Journal and apply a worker rebuttal.",
+        description=(
+            "Worker: answer a REVISE response. Give ACCEPT, DISPUTE or CLARIFY with "
+            "a reason for every blocking concern by ID, include revised_plan as the "
+            "full revised plan (null when nothing changed), and request RE-REVIEW "
+            "(rounds 1-2), FINAL-POSITION (round 3) or WITHDRAWN."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(submit_rebuttal)
     target.tool(
         name="rubber_ducky_plan_resume",
-        description="Journal an escalation summary and complete human escalation.",
+        description=(
+            "Worker: record the escalation summary when round 3 ends without "
+            "APPROVE or the reviewer returns ESCALATE. The review ends as "
+            "escalated; then stop and hand the decision to the human operator."
+        ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(resume_escalation)
@@ -210,6 +237,7 @@ def register_tools(target: MCPServer) -> None:
 
 server = MCPServer(
     name="rubber-ducky-plan",
+    instructions=server_instructions(["plan"]),
     description="Durable, protocol-validated agent-to-agent plan review",
 )
 register_tools(server)
