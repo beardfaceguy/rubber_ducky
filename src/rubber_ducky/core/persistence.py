@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -73,12 +74,43 @@ def sqlite_review_checkpointer(
 
     connection = sqlite3.connect(database_path, check_same_thread=False)
     try:
+        _switch_to_wal(connection)
         yield SqliteSaver(
             connection,
             serde=review_checkpoint_serializer(additional_types),
         )
     finally:
         connection.close()
+
+
+_WAL_SWITCH_TIMEOUT_SECONDS = 5.0
+
+
+def _switch_to_wal(connection: sqlite3.Connection) -> None:
+    """Put the database in WAL mode, waiting out concurrent writers.
+
+    ``SqliteSaver.setup`` switches a database to WAL the first time a saver
+    uses it. SQLite fails that switch at once with "database is locked",
+    without consulting the busy timeout, while another connection holds a
+    write lock, so the first checkpoint of a fresh review database could fail
+    whenever a concurrent caller was writing review events. Switching here,
+    retrying until the writer commits, leaves the saver's own switch a no-op.
+    """
+
+    deadline = time.monotonic() + _WAL_SWITCH_TIMEOUT_SECONDS
+    delay = 0.001
+    while True:
+        try:
+            connection.execute("PRAGMA journal_mode=WAL").fetchone()
+            return
+        except sqlite3.OperationalError as error:
+            if (
+                error.sqlite_errorcode != sqlite3.SQLITE_BUSY
+                or time.monotonic() >= deadline
+            ):
+                raise
+        time.sleep(delay)
+        delay = min(delay * 2, 0.05)
 
 
 @dataclass(frozen=True)

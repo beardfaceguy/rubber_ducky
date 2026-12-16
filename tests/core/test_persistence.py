@@ -1,7 +1,7 @@
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Timer
 
 import pytest
 from langgraph.types import Command
@@ -363,3 +363,31 @@ def test_concurrent_distinct_events_cannot_advance_same_round_twice(
 
     assert outcomes.count(ReviewStatus.APPROVED) == 1
     assert outcomes.count(InvalidTransition) == 1
+
+
+def test_checkpointer_waits_for_writer_before_switching_to_wal(
+    tmp_path: Path,
+) -> None:
+    # SQLite fails a rollback-journal -> WAL switch at once, ignoring the
+    # busy timeout, while another connection holds a write lock. A fresh
+    # review database is in rollback mode until the first checkpointer opens
+    # it, so a concurrent store write must not make that first open fail.
+    database = tmp_path / "reviews.sqlite"
+    _store(database)
+    writer = sqlite3.connect(
+        database, isolation_level=None, check_same_thread=False
+    )
+    try:
+        writer.execute("BEGIN IMMEDIATE")
+        release = Timer(0.2, lambda: writer.execute("COMMIT"))
+        release.start()
+        try:
+            with _checkpointer(database) as checkpointer:
+                assert checkpointer.get_tuple(
+                    {"configurable": {"thread_id": "review-1"}}
+                ) is None
+        finally:
+            release.join()
+        assert writer.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    finally:
+        writer.close()
