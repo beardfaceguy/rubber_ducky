@@ -23,6 +23,7 @@ from rubber_ducky.core.persistence import (
     sqlite_review_checkpointer,
 )
 from rubber_ducky.core.reviewer_config import ReviewerModelConfig, ReviewerModelFactory
+from rubber_ducky.core.usage import ReviewUsage, UsageRecorder
 from rubber_ducky.core.workflow import build_review_graph
 
 
@@ -144,13 +145,19 @@ class ReviewService:
         history = self.store.load_history(thread_id)
         audit = self._open_audit(thread_id, history)
         if result.appended or not self.store.is_event_audited(thread_id, event_id):
+            # The journal may hold another caller's token counts for this event.
+            recorded_metadata = next(
+                stored.metadata
+                for stored in history.events
+                if stored.event_id == event_id
+            )
             try:
                 audit.append(
                     event,
                     event_id=event_id,
                     audit_metadata={
                         f"reviewer.{key}": value
-                        for key, value in (metadata or {}).items()
+                        for key, value in recorded_metadata.items()
                     },
                 )
             except ArtifactConflict as error:
@@ -167,13 +174,19 @@ class ReviewService:
         *,
         factory: ReviewerModelFactory | None = None,
         environment: Mapping[str, str] | None = None,
+        usage_recorder: UsageRecorder | None = None,
     ) -> ReviewState:
         """Generate, validate, persist, and audit one reviewer response.
 
         Retrying a persisted event skips model invocation. Concurrent first
         attempts can both invoke the provider; event idempotency still permits
         only one result to become canonical.
+
+        ``usage_recorder`` receives the token usage, also when this raises. A
+        persisted event reports the usage stored with it.
         """
+
+        recorder = usage_recorder or UsageRecorder()
 
         config_metadata = config.audit_metadata()
         history = self.store.load_history(thread_id)
@@ -187,6 +200,7 @@ class ReviewService:
                         f"event ID {event_id!r} was reused with different "
                         "reviewer configuration"
                     )
+                recorder.restore(ReviewUsage.from_metadata(stored.metadata))
                 return self.submit(
                     thread_id,
                     event_id,
@@ -209,9 +223,13 @@ class ReviewService:
                 rejected,
                 config_metadata,
             ),
+            usage_recorder=recorder,
         ).review_with_diagnostics(state)
+        usage = recorder.usage
+        assert usage is not None  # A review was generated, so a model was called.
         metadata = {
             **config_metadata,
+            **usage.to_metadata(),
             "validation_attempts": str(generated.attempts),
         }
         if generated.validation_errors:

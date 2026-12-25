@@ -11,7 +11,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, Field, JsonValue
 
 from rubber_ducky.code.models import CodeReviewState, Rebuttal, ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
@@ -19,6 +19,7 @@ from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
 from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
 from rubber_ducky.mcp_instructions import server_instructions
 from rubber_ducky.core.reviewer_config import load_reviewer_config
+from rubber_ducky.core.usage import ReviewUsage, UsageRecorder
 
 
 class ReviewToolResult(BaseModel):
@@ -27,17 +28,29 @@ class ReviewToolResult(BaseModel):
     thread_id: str
     state: CodeReviewState
     expected_event: str | None
+    usage: ReviewUsage | None = Field(
+        default=None,
+        description=(
+            "Tokens used to generate the review; null for tools that call no "
+            "model. A null count is unknown."
+        ),
+    )
 
 
 def _service(workspace: str) -> CodeReviewService:
     return CodeReviewService(Path(workspace).expanduser().resolve())
 
 
-def _result(thread_id: str, state: ReviewState) -> ReviewToolResult:
+def _result(
+    thread_id: str,
+    state: ReviewState,
+    usage: ReviewUsage | None,
+) -> ReviewToolResult:
     return ReviewToolResult(
         thread_id=thread_id,
         state=state,
         expected_event=expected_event_type(state.status),
+        usage=usage,
     )
 
 
@@ -49,6 +62,7 @@ def _generate_review(
     model: str | None,
     api_key_env: str | None,
     options: dict[str, JsonValue] | None,
+    usage_recorder: UsageRecorder,
 ) -> ReviewState:
     workspace_path = Path(workspace).expanduser().resolve()
     config = load_reviewer_config(
@@ -61,15 +75,22 @@ def _generate_review(
         thread_id,
         event_id,
         config,
+        usage_recorder=usage_recorder,
     )
 
 
 def _execute(
     thread_id: str,
     operation: Callable[[], ReviewState],
+    usage_recorder: UsageRecorder | None = None,
 ) -> ReviewToolResult:
     try:
-        return _result(thread_id, operation())
+        state = operation()
+        return _result(
+            thread_id,
+            state,
+            usage_recorder.usage if usage_recorder is not None else None,
+        )
     except Exception as error:
         raise ToolError(f"{type(error).__name__}: {error}") from error
 
@@ -128,6 +149,7 @@ def generate_review_response(
     api_key_env: str | None = None,
     options: dict[str, JsonValue] | None = None,
 ) -> ReviewToolResult:
+    usage_recorder = UsageRecorder()
     return _execute(
         thread_id,
         lambda: _generate_review(
@@ -138,7 +160,9 @@ def generate_review_response(
             model,
             api_key_env,
             options,
+            usage_recorder,
         ),
+        usage_recorder,
     )
 
 

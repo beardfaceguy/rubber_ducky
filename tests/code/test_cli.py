@@ -580,6 +580,7 @@ def test_cli_review_passes_explicit_model_configuration(
         thread_id: str,
         event_id: str,
         config,
+        **_kwargs,
     ):
         captured.update(
             {

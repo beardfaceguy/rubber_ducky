@@ -322,6 +322,7 @@ def test_service_generates_configured_reviewer_response_with_metadata(
         "provider": "local",
         "model": "offline-reviewer",
         "validation_attempts": "1",
+        "model_calls": "1",
     }
     log = (tmp_path / "rubber_ducky" / "AR-7-application-service.md").read_text(
         encoding="utf-8"

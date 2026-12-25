@@ -168,7 +168,7 @@ If the thread already contains the ID when the command checks it, the command ex
 Use `status` to inspect a response that the thread already contains.
 
 The check does not reserve a fresh ID. Two commands that first use the same ID concurrently can both call the reviewer.
-If both reach the journal, it keeps one entry. Identical responses and metadata reuse that entry (exit 0).
+If both reach the journal, it keeps one entry. Identical responses and metadata reuse that entry (exit 0), even if their token counts differ.
 Conflicting responses or metadata produce a persistence conflict (exit 4).
 
 Code review preserves the exact `relevant_diff` and `revised_diff` text so readers can verify the reviewed bytes.
@@ -272,6 +272,47 @@ audit; a second invalid response fails closed without persisting an event. The
 last rejected output and its diagnostics are kept, unrepaired, as
 `rubber_ducky/<task>-<slug>/artifacts/rejected-review-<event-id>-<digest>.json`
 so the reviewer's position can be inspected.
+
+### Token usage
+
+The JSON output of `review` has a top-level `usage` object:
+
+```json
+{
+  "usage": {
+    "model_calls": 1,
+    "input_tokens": 1200,
+    "output_tokens": 340,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": null
+  }
+}
+```
+
+- `model_calls`: calls made to the reviewer model, including the corrective retry.
+- `input_tokens`: prompt tokens, leaving out cached tokens. The whole prompt is
+  `input_tokens + cache_read_tokens + cache_write_tokens`.
+- `output_tokens`: tokens the model wrote.
+- `cache_read_tokens`: prompt tokens read from the provider's cache.
+- `cache_write_tokens`: prompt tokens written to the provider's cache.
+
+Each count is a total over every model call made for the review. `null` means
+unknown, not 0: if the provider left a count out of any call, that total is `null`.
+OpenAI and OpenRouter include cached tokens in their input count. If they don't say
+how many were cached, `input_tokens` is `null` too.
+
+If `review` fails after calling the model, the error JSON has the same `usage`
+object. It is left out when no model was called, and by every other command.
+The MCP `generate` tools return `usage` as well. It is `null` for the other tools,
+and MCP tool errors don't include it.
+
+The counts are stored with the review event and in the audit log. Repeating an event
+ID (with `rubber-ducky-plan review` or a `generate` tool) returns the stored counts;
+they are all `null` for reviews made before 0.2.0.
+
+**Version 0.1.0 cannot read a review database that contains these counts.** It rejects
+the thread with `unsupported event metadata`. Back up the workspace before upgrading
+if you might need to go back.
 
 ## MCP
 

@@ -8,6 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from rubber_ducky.code.mcp_server import server as code_server
 from rubber_ducky.code.service import CodeReviewService
 from rubber_ducky_protocol.models import Concern, ConcernKind, ReviewResponse
+from rubber_ducky.core.usage import ReviewUsage
 from rubber_ducky.plan.mcp_server import server as plan_server
 from rubber_ducky.plan.service import PlanReviewService
 
@@ -148,7 +149,12 @@ def test_mutating_tool_results_match_their_advertised_output_schema(
         verdict="REVISE",
     )
 
-    def fake_generate(service, generated_thread_id, event_id, config):
+    usage = ReviewUsage(model_calls=1, input_tokens=10, output_tokens=5)
+
+    def fake_generate(
+        service, generated_thread_id, event_id, config, *, usage_recorder
+    ):
+        usage_recorder.restore(usage)
         return service.submit(
             generated_thread_id,
             event_id,
@@ -208,6 +214,8 @@ def test_mutating_tool_results_match_their_advertised_output_schema(
         )
     }
     assert errors == {}
+    assert generated.structured_content["usage"] == usage.model_dump()
+    assert status.structured_content["usage"] is None
 
     output_schema = _tool(server, f"{tool_prefix}_start").output_schema
     request_schema = _definition_with_title(output_schema, request_model_title)

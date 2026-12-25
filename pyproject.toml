@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rubber-ducky"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic protocol engine for agent-to-agent code and plan review"
 requires-python = ">=3.12"
 license = "MIT"
@@ -58,5 +58,8 @@ addopts = "--import-mode=importlib"
 [dependency-groups]
 dev = [
     "jsonschema>=4.26.0",
+    "langchain-anthropic>=1.6.1",
+    "langchain-openai>=1.6.0",
+    "langchain-openrouter>=0.2.8",
     "pytest>=9.1.1",
 ]

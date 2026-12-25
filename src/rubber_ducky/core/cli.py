@@ -31,6 +31,7 @@ from rubber_ducky.core.reviewer_config import (
     load_reviewer_config,
 )
 from rubber_ducky.core.service import ReviewService
+from rubber_ducky.core.usage import UsageRecorder
 
 
 class CliInputError(ValueError):
@@ -91,6 +92,21 @@ def _result(thread_id: str, state: ReviewState) -> dict[str, Any]:
     }
 
 
+def _with_usage(
+    payload: dict[str, Any],
+    usage_recorder: UsageRecorder,
+) -> dict[str, Any]:
+    """Add token usage, unless the command called no model."""
+
+    usage = usage_recorder.usage
+    return payload if usage is None else {**payload, "usage": usage.model_dump()}
+
+
+def _emit_error(error: Exception, usage_recorder: UsageRecorder) -> None:
+    payload = {"ok": False, "error": str(error), "error_type": type(error).__name__}
+    _emit(_with_usage(payload, usage_recorder), stream=sys.stderr)
+
+
 def _parse_options(values: list[str]) -> dict[str, Any]:
     options: dict[str, Any] = {}
     for value in values:
@@ -120,6 +136,7 @@ def build_main(
     """Return a ``main`` bound to one domain's models and service."""
 
     def main(argv: Sequence[str] | None = None) -> int:
+        usage_recorder = UsageRecorder()
         try:
             arguments = _build_parser(prog).parse_args(argv)
             service = service_factory(arguments.workspace.resolve())
@@ -146,6 +163,7 @@ def build_main(
                     arguments.thread_id,
                     arguments.event_id,
                     config,
+                    usage_recorder=usage_recorder,
                 )
             else:
                 model = {
@@ -155,19 +173,13 @@ def build_main(
                 }[arguments.command]
                 event = _read_model(arguments.input, model)
                 state = service.submit(arguments.thread_id, arguments.event_id, event)
-            _emit(_result(arguments.thread_id, state))
+            _emit(_with_usage(_result(arguments.thread_id, state), usage_recorder))
             return 0
         except ReviewNotFound as error:
-            _emit(
-                {"ok": False, "error": str(error), "error_type": type(error).__name__},
-                stream=sys.stderr,
-            )
+            _emit_error(error, usage_recorder)
             return 3
         except (PersistenceConflict, InvalidTransition) as error:
-            _emit(
-                {"ok": False, "error": str(error), "error_type": type(error).__name__},
-                stream=sys.stderr,
-            )
+            _emit_error(error, usage_recorder)
             return 4
         except (
             CliInputError,
@@ -175,16 +187,10 @@ def build_main(
             ValidationError,
             ValueError,
         ) as error:
-            _emit(
-                {"ok": False, "error": str(error), "error_type": type(error).__name__},
-                stream=sys.stderr,
-            )
+            _emit_error(error, usage_recorder)
             return 2
         except Exception as error:  # noqa: BLE001 - CLI boundary must emit JSON.
-            _emit(
-                {"ok": False, "error": str(error), "error_type": type(error).__name__},
-                stream=sys.stderr,
-            )
+            _emit_error(error, usage_recorder)
             return 5
 
     return main
