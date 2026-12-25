@@ -11,6 +11,7 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from rubber_ducky.core.checkpointing import review_checkpoint_serializer
+from rubber_ducky.core.usage import USAGE_METADATA_KEYS
 from rubber_ducky_protocol.lifecycle import (
     ReviewEvent,
     ReviewState,
@@ -30,7 +31,15 @@ _ALLOWED_EVENT_METADATA = {
     "model",
     "validation_attempts",
     "validation_errors",
-}
+} | USAGE_METADATA_KEYS
+
+
+def _without_usage(metadata: Mapping[str, str]) -> dict[str, str]:
+    return {
+        key: value
+        for key, value in metadata.items()
+        if key not in USAGE_METADATA_KEYS
+    }
 
 
 class ReviewNotFound(KeyError):
@@ -246,7 +255,12 @@ class SqliteReviewStore:
         event: ReviewEvent,
         metadata: Mapping[str, str] | None = None,
     ) -> EventAppendResult:
-        """Append an event and report whether this call inserted it."""
+        """Append an event and report whether this call inserted it.
+
+        Token counts don't make a repeated event different: two concurrent
+        calls can produce the same review at different cost. The first
+        writer's counts are kept.
+        """
 
         self._validate_identifier(thread_id, "thread ID")
         self._validate_identifier(event_id, "event ID")
@@ -266,7 +280,10 @@ class SqliteReviewStore:
                 (thread_id, event_id),
             ).fetchone()
             if existing is not None:
-                if existing == (event_type, payload_json, metadata_json):
+                if existing[:2] == (event_type, payload_json) and (
+                    _without_usage(json.loads(existing[2]))
+                    == _without_usage(metadata_values)
+                ):
                     return EventAppendResult(state=state, appended=False)
                 raise PersistenceConflict(
                     f"event ID {event_id!r} was reused with different data"

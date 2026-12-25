@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -1430,7 +1430,7 @@ wheels = [
 
 [[package]]
 name = "rubber-ducky"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "langchain" },
@@ -1457,6 +1457,9 @@ openrouter = [
 [package.dev-dependencies]
 dev = [
     { name = "jsonschema" },
+    { name = "langchain-anthropic" },
+    { name = "langchain-openai" },
+    { name = "langchain-openrouter" },
     { name = "pytest" },
 ]
 
@@ -1479,6 +1482,9 @@ provides-extras = ["openai", "anthropic", "openrouter"]
 [package.metadata.requires-dev]
 dev = [
     { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "langchain-anthropic", specifier = ">=1.6.1" },
+    { name = "langchain-openai", specifier = ">=1.6.0" },
+    { name = "langchain-openrouter", specifier = ">=0.2.8" },
     { name = "pytest", specifier = ">=9.1.1" },
 ]
 

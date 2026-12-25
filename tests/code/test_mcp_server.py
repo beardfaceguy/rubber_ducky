@@ -77,6 +77,7 @@ def test_mcp_generate_uses_explicit_reviewer_configuration(
         thread_id: str,
         event_id: str,
         config,
+        **_kwargs,
     ):
         captured.update(
             {

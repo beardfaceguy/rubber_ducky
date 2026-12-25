@@ -1,13 +1,14 @@
 """Provider-neutral LangChain adapters for review participants."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 from pydantic import BaseModel, Field, ValidationError
 
+from rubber_ducky.core.usage import UsageRecorder
 from rubber_ducky_protocol.lifecycle import (
     InvalidTransition,
     ReviewState,
@@ -245,6 +246,7 @@ class ReviewerAdapter:
     model: StructuredOutputModel
     max_validation_attempts: int = 2
     on_rejected: RejectionHandler | None = None
+    usage_recorder: UsageRecorder = field(default_factory=UsageRecorder)
 
     def review(self, state: ReviewState) -> ReviewResponse:
         return self.review_with_diagnostics(state).response
@@ -271,17 +273,17 @@ class ReviewerAdapter:
                     f"Validation error:\n{diagnostics[-1]}"
                 )
             runnable = self.model.with_structured_output(response_schema)
+            messages = _participant_messages(
+                "reviewer",
+                state,
+                correction,
+                role_rules=_REVIEWER_FIELD_RULES,
+                turn_briefing=_reviewer_turn_briefing(state),
+            )
             raw_response: object = None
             try:
-                raw_response = runnable.invoke(
-                    _participant_messages(
-                        "reviewer",
-                        state,
-                        correction,
-                        role_rules=_REVIEWER_FIELD_RULES,
-                        turn_briefing=_reviewer_turn_briefing(state),
-                    )
-                )
+                with self.usage_recorder.model_call() as config:
+                    raw_response = runnable.invoke(messages, config=config)
                 structured_response = response_schema.model_validate(raw_response)
                 response = ReviewResponse.model_validate(
                     structured_response.model_dump()
