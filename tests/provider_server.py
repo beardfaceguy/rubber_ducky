@@ -93,6 +93,30 @@ def anthropic_reply(
     return reply
 
 
+def anthropic_json_reply(
+    text: str = json.dumps(APPROVAL),
+    stop_reason: str = "end_turn",
+) -> Callable[[dict[str, Any]], Reply]:
+    """An answer to a request for JSON output, after the model's thinking."""
+
+    def reply(request: dict[str, Any]) -> Reply:
+        return 200, {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": request["model"],
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "signed"},
+                {"type": "text", "text": text},
+            ],
+            "stop_reason": stop_reason,
+            "stop_sequence": None,
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        }
+
+    return reply
+
+
 def chat_completions_reply(
     usage: dict[str, Any] | None,
 ) -> Callable[[dict[str, Any]], Reply]:

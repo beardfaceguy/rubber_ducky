@@ -237,6 +237,18 @@ credential input only: provider/model/XDG settings placed there do not
 participate in configuration selection, and variable interpolation is
 disabled.
 
+### Newer Claude models
+
+rubber-ducky normally gets a structured review by forcing a tool call. Claude 5.5 and
+5.6 models (except Haiku) and Fable or Mythos 5.1 and later reject that. With the
+`anthropic` provider, they are asked for JSON output instead, whether the model name is
+written `claude-opus-5-6` or, as some gateways do, `claude-opus-5.6`.
+
+These models think before they answer, and the thinking counts toward the output limit.
+The limit is 16,000 tokens unless you set `max_tokens` in `options`. A review that
+reaches it fails with an error and is not recorded. The Anthropic SDK also needs a
+`timeout` in `options` for limits above about 21,000.
+
 ### OpenRouter reviewer
 
 OpenRouter uses LangChain's native `langchain-openrouter` integration. Set
