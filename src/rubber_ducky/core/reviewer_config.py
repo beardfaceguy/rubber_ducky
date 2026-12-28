@@ -21,6 +21,11 @@ from pydantic import (
 )
 
 from rubber_ducky.core.adapters import StructuredOutputModel
+from rubber_ducky.core.json_output import (
+    DEFAULT_MAX_TOKENS,
+    JsonOutputModel,
+    rejects_forced_tool_calls,
+)
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 DEFAULT_PROVIDER_KEY_ENV = "LLM_PROVIDER_KEY"
@@ -136,9 +141,21 @@ def _langchain_provider(
         ) from error
 
 
+def _anthropic_provider(
+    config: ReviewerModelConfig,
+    credential: str | None,
+) -> StructuredOutputModel:
+    if not rejects_forced_tool_calls(config.model):
+        return _langchain_provider(config, credential)
+    options = {"max_tokens": DEFAULT_MAX_TOKENS, **config.options}
+    return JsonOutputModel(
+        _langchain_provider(config.model_copy(update={"options": options}), credential)
+    )
+
+
 _BUILTIN_PROVIDERS = {
     "openai": ProviderDefinition(_langchain_provider),
-    "anthropic": ProviderDefinition(_langchain_provider),
+    "anthropic": ProviderDefinition(_anthropic_provider),
     "openrouter": ProviderDefinition(_langchain_provider),
 }
 
