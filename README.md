@@ -285,8 +285,10 @@ The verdict is never changed. If the reviewer withdraws everything and still ans
 `REVISE` or `ESCALATE`, that is an error and gets the same retry.
 
 Withdrawn concerns are not in the `review` output. Their text is stored with the event
-and in the audit log's event comment, as `reviewer.withdrawn_concerns`. `raised_as` is
-the ID the reviewer first gave the concern; another concern may have that ID now.
+and in the audit log's event comment, as `reviewer.withdrawn_concerns`. That includes
+concerns withdrawn in an answer that was refused and retried: `attempt` says which
+answer it was. `raised_as` is the ID the reviewer first gave the concern; another
+concern may have that ID now.
 
 In round 2 and later, a generated review must also explain every earlier concern it
 keeps open, including those the worker accepted.

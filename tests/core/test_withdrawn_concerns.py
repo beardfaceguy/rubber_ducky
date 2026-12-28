@@ -7,6 +7,7 @@ import pytest
 from rubber_ducky.code.models import Rebuttal, ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
 from rubber_ducky.core.adapters import RejectedGeneration, ReviewerAdapter
+from rubber_ducky.core.review_draft import WithdrawnConcern
 from rubber_ducky.core.reviewer_config import (
     ProviderDefinition,
     ReviewerModelConfig,
@@ -115,10 +116,24 @@ def test_withdrawing_every_new_concern_allows_approval() -> None:
     approved = apply_review_response(state, generated.response)
     assert approved.status is ReviewStatus.APPROVED
     assert approved.open_blocking_concerns == ()
-    assert [(c.id, c.text) for c in generated.withdrawn_concerns] == [
-        ("B1", "On reflection this is not blocking."),
-        ("B2", "I withdraw B2 as well."),
-    ]
+    assert generated.withdrawn_concerns == (
+        WithdrawnConcern(1, "B1", "On reflection this is not blocking."),
+        WithdrawnConcern(1, "B2", "I withdraw B2 as well."),
+    )
+
+
+def test_withdrawals_in_a_refused_answer_are_kept() -> None:
+    generated, _model = generate(
+        start_review(request()),
+        answer("REVISE", blocking(1, "Wrong at first."), withdrawn=["B1"]),
+        answer("APPROVE", blocking(1, "Wrong again."), withdrawn=["B1"]),
+    )
+
+    assert generated.attempts == 2
+    assert generated.withdrawn_concerns == (
+        WithdrawnConcern(1, "B1", "Wrong at first."),
+        WithdrawnConcern(2, "B1", "Wrong again."),
+    )
 
 
 def test_kept_concerns_are_renumbered_after_a_withdrawal() -> None:
@@ -377,7 +392,7 @@ def test_withdrawn_text_is_stored_with_the_event(tmp_path) -> None:
 
     (stored,) = service.store.load_history("thread").events
     assert json.loads(stored.metadata["withdrawn_concerns"]) == [
-        {"raised_as": "B1", "text": withdrawn_text}
+        {"attempt": 1, "raised_as": "B1", "text": withdrawn_text}
     ]
     log = (tmp_path / "rubber_ducky" / "WITHDRAW-log.md").read_text()
     (marker,) = [line for line in log.splitlines() if 'id="response-1"' in line]

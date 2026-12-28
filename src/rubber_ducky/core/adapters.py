@@ -12,7 +12,9 @@ from rubber_ducky.core.review_draft import (
     FollowUpReviewDraft,
     ReviewDraft,
     RoundOneReviewDraft,
+    WithdrawnConcern,
     settle_draft,
+    withdrawn_concerns,
 )
 from rubber_ducky.core.usage import UsageRecorder
 from rubber_ducky_protocol.lifecycle import (
@@ -24,7 +26,6 @@ from rubber_ducky_protocol.lifecycle import (
 )
 from rubber_ducky_protocol.models import (
     UNCHANGED,
-    Concern,
     Disposition,
     EscalationSummary,
     RebuttalBase,
@@ -46,14 +47,14 @@ class StructuredOutputModel(Protocol):
 class ReviewGeneration:
     """Validated reviewer response plus bounded retry diagnostics.
 
-    ``withdrawn_concerns`` keeps the IDs the reviewer gave them, which a concern
-    in ``response`` may since have taken over.
+    ``withdrawn_concerns`` covers every attempt, including refused ones. It keeps
+    the IDs the reviewer gave, which a concern in ``response`` may have taken over.
     """
 
     response: ReviewResponse
     attempts: int
     validation_errors: tuple[str, ...] = ()
-    withdrawn_concerns: tuple[Concern, ...] = ()
+    withdrawn_concerns: tuple[WithdrawnConcern, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -274,6 +275,7 @@ class ReviewerAdapter:
             RoundOneReviewDraft if not state.responses else FollowUpReviewDraft
         )
         diagnostics: list[str] = []
+        withdrawn: list[WithdrawnConcern] = []
         for attempt in range(1, self.max_validation_attempts + 1):
             correction = ""
             if diagnostics:
@@ -297,7 +299,9 @@ class ReviewerAdapter:
                 with self.usage_recorder.model_call() as config:
                     raw_response = runnable.invoke(messages, config=config)
                 draft = response_schema.model_validate(raw_response)
-                response, withdrawn_concerns = settle_draft(state, draft)
+                # Before the checks, so a refused answer's withdrawals are kept.
+                withdrawn.extend(withdrawn_concerns(draft, attempt))
+                response = settle_draft(state, draft)
                 # Pure dry run: the returned state is discarded.
                 apply_event(state, response)
                 _require_answers_to_open_concerns(state, response)
@@ -317,7 +321,7 @@ class ReviewerAdapter:
                 response=response,
                 attempts=attempt,
                 validation_errors=tuple(diagnostics),
-                withdrawn_concerns=withdrawn_concerns,
+                withdrawn_concerns=tuple(withdrawn),
             )
         raise AssertionError("validation-attempt loop did not return or raise")
 

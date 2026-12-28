@@ -8,6 +8,7 @@ here: the stored ``ReviewResponse`` never contains a withdrawn concern.
 
 import re
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from pydantic import Field
@@ -74,11 +75,28 @@ class FollowUpReviewDraft(ProtocolModel):
 ReviewDraft = RoundOneReviewDraft | FollowUpReviewDraft
 
 
-def settle_draft(
-    state: ReviewState,
+@dataclass(frozen=True)
+class WithdrawnConcern:
+    """A concern the reviewer took back, with the ID it first gave it."""
+
+    attempt: int
+    raised_as: str
+    text: str
+
+
+def withdrawn_concerns(
     draft: ReviewDraft,
-) -> tuple[ReviewResponse, tuple[Concern, ...]]:
-    """Return the protocol response and the concerns the reviewer withdrew.
+    attempt: int,
+) -> tuple[WithdrawnConcern, ...]:
+    return tuple(
+        WithdrawnConcern(attempt, concern.id, concern.text)
+        for concern in draft.blocking_concerns
+        if concern.id in draft.withdrawn_concern_ids
+    )
+
+
+def settle_draft(state: ReviewState, draft: ReviewDraft) -> ReviewResponse:
+    """Return the protocol response, without the withdrawn concerns.
 
     The concerns that stay are renumbered, because IDs must be consecutive. The
     verdict is never changed: one that no longer fits is an error, so that an
@@ -88,23 +106,22 @@ def settle_draft(
     fields = draft.model_dump(exclude={"withdrawn_concern_ids"})
     withdrawn_ids = set(draft.withdrawn_concern_ids)
     if not withdrawn_ids:
-        return ReviewResponse.model_validate(fields), ()
+        return ReviewResponse.model_validate(fields)
 
     _check_withdrawal(state, draft, withdrawn_ids)
     kept = [c for c in draft.blocking_concerns if c.id not in withdrawn_ids]
-    withdrawn = tuple(c for c in draft.blocking_concerns if c.id in withdrawn_ids)
 
     first = next_concern_number(state, "B")
     new_ids = {c.id: f"B{number}" for number, c in enumerate(kept, first)}
     replacements = {
         **{old: new for old, new in new_ids.items() if old != new},
-        **{concern.id: f"[withdrawn {concern.id}]" for concern in withdrawn},
+        **{old: f"[withdrawn {old}]" for old in withdrawn_ids},
     }
     fields["blocking_concerns"] = [
         {**concern.model_dump(), "id": new_ids[concern.id]} for concern in kept
     ]
     _update_references(state, fields, replacements)
-    return ReviewResponse.model_validate(fields), withdrawn
+    return ReviewResponse.model_validate(fields)
 
 
 def _check_withdrawal(
