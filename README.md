@@ -96,8 +96,16 @@ For an external application install, use pip or tell uv to use published depende
 uv pip install --no-sources "rubber-ducky @ git+https://github.com/beardfaceguy/rubber_ducky.git@${APP_COMMIT:?set the full application SHA}"
 ```
 
-The application's published metadata pulls the protocol from this repository's `main` branch.
+The application's published metadata installs the protocol from one exact commit, so an application commit always brings the same protocol code.
+Versions 0.3.0 and older take it from the `main` branch instead, so reinstalling one can bring in a newer protocol.
 In development, the `uv` workspace override uses `packages/rubber-ducky-protocol` from the same checkout instead.
+
+`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr` and `rubber-ducky-mcp` accept it.
+
+#### Changing the protocol
+
+After changing `packages/rubber-ducky-protocol`, commit the change, then put that commit's full SHA in the `rubber-ducky-protocol` dependency in `pyproject.toml`, run `uv lock`, and commit again. A test fails until you do.
+Merge the pull request with a merge commit. Squashing or rebasing would leave the SHA pointing at a commit that isn't on `main`.
 
 ## Development
 

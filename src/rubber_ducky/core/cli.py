@@ -32,6 +32,7 @@ from rubber_ducky.core.reviewer_config import (
 )
 from rubber_ducky.core.service import ReviewService
 from rubber_ducky.core.usage import UsageRecorder
+from rubber_ducky.core.version import add_version_option
 
 
 class CliInputError(ValueError):
@@ -45,6 +46,7 @@ class JsonArgumentParser(argparse.ArgumentParser):
 
 def _build_parser(prog: str) -> JsonArgumentParser:
     parser = JsonArgumentParser(prog=prog)
+    add_version_option(parser)
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     commands = parser.add_subparsers(dest="command", required=True)
 
