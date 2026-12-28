@@ -24,10 +24,12 @@ from rubber_ducky.core.cli import (
 from rubber_ducky_protocol.lifecycle import InvalidTransition
 from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
 from rubber_ducky.core.persistence import PersistenceConflict, ReviewNotFound
+from rubber_ducky.core.version import add_version_option
 
 
 def _parser() -> JsonArgumentParser:
     parser = JsonArgumentParser(prog="rubber-ducky-adr")
+    add_version_option(parser)
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     commands = parser.add_subparsers(dest="command", required=True)
 

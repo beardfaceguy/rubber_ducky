@@ -13,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 
 from rubber_ducky.adr import mcp_server as adr_tools
 from rubber_ducky.code import mcp_server as code_tools
+from rubber_ducky.core.version import add_version_option
 from rubber_ducky.mcp_instructions import server_instructions
 from rubber_ducky.plan import mcp_server as plan_tools
 
@@ -37,6 +38,7 @@ def transport_options(argv: Sequence[str] | None = None) -> tuple[str, dict[str,
         prog="rubber-ducky-mcp",
         description="Run the unified rubber ducky MCP server.",
     )
+    add_version_option(parser)
     parser.add_argument(
         "--http",
         action="store_true",
