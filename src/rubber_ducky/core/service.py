@@ -236,6 +236,15 @@ class ReviewService:
             metadata["validation_errors"] = "\n\n".join(generated.validation_errors)[
                 :2000
             ]
+        if generated.withdrawn_concerns:
+            # JSON keeps the text on one line, as the audit log's marker needs.
+            metadata["withdrawn_concerns"] = json.dumps(
+                [
+                    {"raised_as": concern.id, "text": concern.text}
+                    for concern in generated.withdrawn_concerns
+                ],
+                ensure_ascii=False,
+            )
         return self.submit(
             thread_id,
             event_id,

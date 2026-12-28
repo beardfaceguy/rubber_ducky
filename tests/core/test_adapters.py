@@ -9,6 +9,7 @@ from rubber_ducky.core.adapters import (
     ReviewerAdapter,
     WorkerAdapter,
 )
+from rubber_ducky.core.review_draft import FollowUpReviewDraft
 from rubber_ducky_protocol.lifecycle import (
     InvalidTransition,
     apply_review_response,
@@ -222,7 +223,7 @@ def test_followup_reviewer_uses_full_response_schema_and_dry_run() -> None:
     with pytest.raises(InvalidTransition, match="expected review response round 2"):
         ReviewerAdapter(model, max_validation_attempts=1).review(state)
 
-    assert model.schemas == [ReviewResponse]
+    assert model.schemas == [FollowUpReviewDraft]
     assert state.responses == (
         ReviewResponse(
             round=1,
@@ -345,7 +346,7 @@ def test_reviewer_lifecycle_retry_is_bounded_and_reports_rejection() -> None:
     assert rejected[0].attempts == 2
     assert len(rejected[0].validation_errors) == 2
     # The rejected output is reported as generated, not repaired.
-    assert isinstance(rejected[0].response, ReviewResponse)
+    assert isinstance(rejected[0].response, FollowUpReviewDraft)
     assert rejected[0].response.blocking_concerns[0].id == "B1"
     assert state.responses[-1].round == 1
 
