@@ -273,6 +273,26 @@ last rejected output and its diagnostics are kept, unrepaired, as
 `rubber_ducky/<task>-<slug>/artifacts/rejected-review-<event-id>-<digest>.json`
 so the reviewer's position can be inspected.
 
+### Concerns the reviewer takes back
+
+A reviewer sometimes finds a blocking concern wrong while writing it. It can then name
+that concern in `withdrawn_concern_ids`, a field that only the reviewer model fills in.
+rubber-ducky removes those concerns and renumbers the new ones left, so their IDs stay
+consecutive. References to them are updated too. If a reference could also mean
+something in the reviewed text, the answer is refused and gets the corrective retry.
+
+The verdict is never changed. If the reviewer withdraws everything and still answers
+`REVISE` or `ESCALATE`, that is an error and gets the same retry.
+
+Withdrawn concerns are not in the `review` output. Their text is stored with the event
+and in the audit log's event comment, as `reviewer.withdrawn_concerns`. That includes
+concerns withdrawn in an answer that was refused and retried: `attempt` says which
+answer it was. `raised_as` is the ID the reviewer first gave the concern; another
+concern may have that ID now.
+
+In round 2 and later, a generated review must also explain every earlier concern it
+keeps open, including those the worker accepted.
+
 ### Token usage
 
 The JSON output of `review` has a top-level `usage` object:
@@ -310,9 +330,14 @@ The counts are stored with the review event and in the audit log. Repeating an e
 ID (with `rubber-ducky-plan review` or a `generate` tool) returns the stored counts;
 they are all `null` for reviews made before 0.2.0.
 
-**Version 0.1.0 cannot read a review database that contains these counts.** It rejects
-the thread with `unsupported event metadata`. Back up the workspace before upgrading
-if you might need to go back.
+### Going back to an older version
+
+Older versions reject a review that contains data they don't know, with
+`unsupported event metadata`. Back up the workspace before upgrading if you might need
+to go back.
+
+- 0.1.0 cannot read reviews with token counts (added in 0.2.0).
+- 0.2.0 and older cannot read reviews with withdrawn concerns (added in 0.3.0).
 
 ## MCP
 

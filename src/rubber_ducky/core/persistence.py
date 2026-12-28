@@ -31,6 +31,7 @@ _ALLOWED_EVENT_METADATA = {
     "model",
     "validation_attempts",
     "validation_errors",
+    "withdrawn_concerns",
 } | USAGE_METADATA_KEYS
 
 

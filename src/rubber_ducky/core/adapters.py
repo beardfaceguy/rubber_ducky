@@ -2,12 +2,20 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
+from rubber_ducky.core.review_draft import (
+    FollowUpReviewDraft,
+    ReviewDraft,
+    RoundOneReviewDraft,
+    WithdrawnConcern,
+    settle_draft,
+    withdrawn_concerns,
+)
 from rubber_ducky.core.usage import UsageRecorder
 from rubber_ducky_protocol.lifecycle import (
     InvalidTransition,
@@ -18,14 +26,10 @@ from rubber_ducky_protocol.lifecycle import (
 )
 from rubber_ducky_protocol.models import (
     UNCHANGED,
-    Concern,
     Disposition,
     EscalationSummary,
-    Position,
-    ProtocolModel,
     RebuttalBase,
     ReviewResponse,
-    Verdict,
 )
 
 
@@ -39,23 +43,18 @@ class StructuredOutputModel(Protocol):
     ) -> Runnable[Any, Any]: ...
 
 
-class _RoundOneReviewResponse(ProtocolModel):
-    """Reviewer output fields valid before any worker rebuttal exists."""
-
-    round: Literal[1]
-    position: Position
-    blocking_concerns: tuple[Concern, ...] = Field(default_factory=tuple)
-    suggestions: tuple[Concern, ...] = Field(default_factory=tuple)
-    verdict: Verdict
-
-
 @dataclass(frozen=True)
 class ReviewGeneration:
-    """Validated reviewer response plus bounded retry diagnostics."""
+    """Validated reviewer response plus bounded retry diagnostics.
+
+    ``withdrawn_concerns`` covers every attempt, including refused ones. It keeps
+    the IDs the reviewer gave, which a concern in ``response`` may have taken over.
+    """
 
     response: ReviewResponse
     attempts: int
     validation_errors: tuple[str, ...] = ()
+    withdrawn_concerns: tuple[WithdrawnConcern, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,12 +77,22 @@ RejectionHandler = Callable[[RejectedGeneration], None]
 # document is named in the system message but not sent, so the reviewer only
 # learns these rules from here.
 _REVIEWER_FIELD_RULES = (
+    "What blocks:\n"
+    "- A blocking concern is a problem that must be fixed before the work is "
+    "accepted. Asking for a comment, other wording or a confirmation is a "
+    "suggestion, unless the review request says otherwise.\n"
+    "- Check a concern before you write it. If you find it wrong or not blocking "
+    "while writing it, put its ID in withdrawn_concern_ids; saying so in its "
+    "text does not take it back.\n\n"
     "Structured-field rules (the review is rejected if any is broken):\n"
     "- blocking_concerns and suggestions contain ONLY concerns you are raising "
     "for the first time in this response. Their IDs continue the "
     "conversation-wide B and S sequences: after B1-B3 have been raised, the "
     "next new blocking concern is B4. Never list an earlier concern ID in "
     "blocking_concerns or suggestions again.\n"
+    "- withdrawn_concern_ids may contain only IDs from this response's "
+    "blocking_concerns. Those concerns are removed, so choose the verdict as if "
+    "you had never raised them.\n"
     "- Every open blocking concern is carried forward automatically. It stays "
     "open unless its ID is in resolved_concern_ids. To keep an existing "
     "concern open (for example one the worker disputed and you still hold), "
@@ -94,24 +103,26 @@ _REVIEWER_FIELD_RULES = (
     "of the most recent rebuttal, once each, in order.\n"
     "- In round 2 and later, prior_concern_responses answers the worker's "
     "disposition reasons from the most recent rebuttal, by concern ID, once "
-    "each, in increasing ID order. Every concern the worker DISPUTEd or "
-    "CLARIFYd that you keep open MUST have an entry explaining why the "
-    "worker's reason does not resolve it. You may also answer other concerns "
-    "the rebuttal addressed. An entry never resolves a concern; only "
+    "each, in increasing ID order. Every one of those concerns that you keep "
+    "open MUST have an entry: why the worker's reason does not resolve it, or, "
+    "if the worker ACCEPTed it, what the revision still gets wrong. You may "
+    "also answer concerns you resolve. An entry never resolves a concern; only "
     "resolved_concern_ids does.\n"
     "- APPROVE requires that no blocking concern stays open. REVISE and "
     "ESCALATE require at least one blocking concern to stay open."
 )
 
 
-def _require_answers_to_contested_concerns(
+def _require_answers_to_open_concerns(
     state: ReviewState,
     response: ReviewResponse,
 ) -> None:
-    """Require a reply to every DISPUTE/CLARIFY the reviewer keeps open.
+    """Require a reply to every rebutted concern the reviewer keeps open.
 
-    This is a generation-time rule only: the lifecycle keeps the field
-    optional so journals written before the field existed still replay.
+    An accepted concern counts too: the worker claims to have fixed it, so it
+    needs to hear what is still wrong. This is a generation-time rule only: the
+    lifecycle keeps the field optional so journals written before the rule or
+    the field existed still replay.
     """
 
     if response.round == 1 or not state.rebuttals:
@@ -121,14 +132,13 @@ def _require_answers_to_contested_concerns(
     unanswered_ids = tuple(
         disposition.concern_id
         for disposition in state.rebuttals[-1].blocking_responses
-        if disposition.disposition is not Disposition.ACCEPT
-        and disposition.concern_id not in resolved_ids
+        if disposition.concern_id not in resolved_ids
         and disposition.concern_id not in answered_ids
     )
     if unanswered_ids:
         raise InvalidTransition(
-            "prior_concern_responses must answer every disputed or clarified "
-            f"concern that stays open: missing {unanswered_ids}"
+            "prior_concern_responses must answer every earlier concern that stays "
+            f"open: missing {unanswered_ids}"
         )
 
 
@@ -192,6 +202,10 @@ def _reviewer_turn_briefing(state: ReviewState) -> str:
             else "- The latest rebuttal raised no R points; leave "
             "prior_point_responses empty."
         )
+        lines.append(
+            "- The worker answered every open concern; each one you keep open "
+            "needs a prior_concern_responses entry saying what is still wrong."
+        )
         contested_ids = [
             reply.concern_id
             for reply in latest.blocking_responses
@@ -199,8 +213,7 @@ def _reviewer_turn_briefing(state: ReviewState) -> str:
         ]
         if contested_ids:
             lines.append(
-                f"- The worker disputed or clarified: {', '.join(contested_ids)}. "
-                "Each of these you keep open needs a prior_concern_responses entry."
+                f"- The worker disputed or clarified: {', '.join(contested_ids)}."
             )
     return "\n".join(lines) + "\n\n"
 
@@ -258,10 +271,11 @@ class ReviewerAdapter:
             )
         if self.max_validation_attempts < 1:
             raise ValueError("max_validation_attempts must be positive")
-        response_schema: type[BaseModel] = (
-            _RoundOneReviewResponse if not state.responses else ReviewResponse
+        response_schema: type[ReviewDraft] = (
+            RoundOneReviewDraft if not state.responses else FollowUpReviewDraft
         )
         diagnostics: list[str] = []
+        withdrawn: list[WithdrawnConcern] = []
         for attempt in range(1, self.max_validation_attempts + 1):
             correction = ""
             if diagnostics:
@@ -284,30 +298,30 @@ class ReviewerAdapter:
             try:
                 with self.usage_recorder.model_call() as config:
                     raw_response = runnable.invoke(messages, config=config)
-                structured_response = response_schema.model_validate(raw_response)
-                response = ReviewResponse.model_validate(
-                    structured_response.model_dump()
-                )
+                draft = response_schema.model_validate(raw_response)
+                # Before the checks, so a refused answer's withdrawals are kept.
+                withdrawn.extend(withdrawn_concerns(draft, attempt))
+                response = settle_draft(state, draft)
+                # Pure dry run: the returned state is discarded.
+                apply_event(state, response)
+                _require_answers_to_open_concerns(state, response)
             except ValidationError as error:
                 diagnostics.append(_validation_diagnostic(error))
                 if attempt == self.max_validation_attempts:
                     self._report_rejection(raw_response, attempt, diagnostics)
                     raise
                 continue
-            try:
-                # Pure dry run: the returned state is discarded.
-                apply_event(state, response)
-                _require_answers_to_contested_concerns(state, response)
             except InvalidTransition as error:
                 diagnostics.append(f"lifecycle: {type(error).__name__}: {error}"[:2000])
                 if attempt == self.max_validation_attempts:
-                    self._report_rejection(response, attempt, diagnostics)
+                    self._report_rejection(draft, attempt, diagnostics)
                     raise
                 continue
             return ReviewGeneration(
                 response=response,
                 attempts=attempt,
                 validation_errors=tuple(diagnostics),
+                withdrawn_concerns=tuple(withdrawn),
             )
         raise AssertionError("validation-attempt loop did not return or raise")
 

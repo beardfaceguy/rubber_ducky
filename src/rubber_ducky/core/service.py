@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
@@ -236,6 +236,12 @@ class ReviewService:
             metadata["validation_errors"] = "\n\n".join(generated.validation_errors)[
                 :2000
             ]
+        if generated.withdrawn_concerns:
+            # JSON keeps the text on one line, as the audit log's marker needs.
+            metadata["withdrawn_concerns"] = json.dumps(
+                [asdict(concern) for concern in generated.withdrawn_concerns],
+                ensure_ascii=False,
+            )
         return self.submit(
             thread_id,
             event_id,
