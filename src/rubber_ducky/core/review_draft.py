@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from rubber_ducky_protocol.lifecycle import (
     InvalidTransition,
@@ -43,9 +43,24 @@ _WithdrawnIds = Annotated[
 ]
 
 
+def _require_every_property(schema: dict[str, Any]) -> None:
+    """Ask the model for every field, so that it writes them in order.
+
+    It writes required properties in the schema's order, but may put optional
+    ones anywhere, even after the verdict. An answer that leaves out a field
+    with a default is still accepted.
+    """
+
+    schema["required"] = list(schema["properties"])
+
+
+class _ReviewDraftModel(ProtocolModel):
+    model_config = ConfigDict(json_schema_extra=_require_every_property)
+
+
 # The model sees each docstring as the description of its answer, and writes the
 # fields in the order they are declared: withdrawals must come before the verdict.
-class RoundOneReviewDraft(ProtocolModel):
+class RoundOneReviewDraft(_ReviewDraftModel):
     """Reviewer output fields valid before any worker rebuttal exists."""
 
     round: Literal[1]
@@ -56,7 +71,7 @@ class RoundOneReviewDraft(ProtocolModel):
     verdict: Verdict
 
 
-class FollowUpReviewDraft(ProtocolModel):
+class FollowUpReviewDraft(_ReviewDraftModel):
     """Reviewer output fields for round 2 and later."""
 
     round: RoundNumber
