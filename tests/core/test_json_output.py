@@ -4,7 +4,6 @@ import json
 
 import pytest
 from rubber_ducky_protocol.lifecycle import ReviewStatus
-from rubber_ducky_protocol.models import ReviewResponse
 
 from rubber_ducky.code.models import Rebuttal, ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
@@ -42,13 +41,20 @@ def service(tmp_path) -> CodeReviewService:
     return service
 
 
-def review(service, *replies, model="claude-opus-5.6", recorder=None, **options):
+def review(
+    service,
+    *replies,
+    model="claude-opus-5.6",
+    recorder=None,
+    event_id="generated",
+    **options,
+):
     """Run one review; return (state, the requests the provider received)."""
 
     with provider_server(*replies) as server:
         state = service.generate_review(
             "thread",
-            "generated",
+            event_id,
             ReviewerModelConfig(
                 provider="anthropic",
                 model=model,
@@ -98,9 +104,20 @@ def test_other_models_still_get_a_forced_tool_call(service, model) -> None:
     assert "output_config" not in request
 
 
-def test_verdict_comes_last_in_every_round(service) -> None:
+@pytest.mark.parametrize("model", ["claude-opus-4.6", "claude-opus-5.6"])
+def test_verdict_comes_last_in_every_round(service, model) -> None:
     # Only required properties are sure to be written in the schema's order.
-    service.submit("thread", "r1", ReviewResponse.model_validate(REFUSAL))
+    def requested_schema(event_id, answer):
+        if model == "claude-opus-4.6":
+            reply = anthropic_reply(None, answer)
+        else:
+            reply = anthropic_json_reply(json.dumps(answer))
+        _state, (request,) = review(service, reply, model=model, event_id=event_id)
+        if model == "claude-opus-4.6":
+            return request["tools"][0]["input_schema"]
+        return request["output_config"]["format"]["schema"]
+
+    round_one = requested_schema("r1", REFUSAL)
     service.submit(
         "thread",
         "b1",
@@ -116,23 +133,21 @@ def test_verdict_comes_last_in_every_round(service) -> None:
             }
         ),
     )
-    approval = {
-        "round": 2,
-        "position": "AGREE",
-        "blocking_concerns": [],
-        "suggestions": [],
-        "resolved_concern_ids": ["B1"],
-        "prior_concern_responses": [],
-        "prior_point_responses": [],
-        "verdict": "APPROVE",
-    }
+    round_two = requested_schema(
+        "r2",
+        {
+            "round": 2,
+            "position": "AGREE",
+            "resolved_concern_ids": ["B1"],
+            "verdict": "APPROVE",
+        },
+    )
 
-    state, (request,) = review(service, anthropic_json_reply(json.dumps(approval)))
-
-    assert state.status is ReviewStatus.APPROVED
-    schema = request["output_config"]["format"]["schema"]
-    assert schema["required"] == list(schema["properties"])
-    assert schema["required"][-1] == "verdict"
+    assert service.status("thread").status is ReviewStatus.APPROVED
+    assert "resolved_concern_ids" in round_two["properties"]
+    for schema in (round_one, round_two):
+        assert schema["required"] == list(schema["properties"])
+        assert schema["required"][-1] == "verdict"
 
 
 @pytest.mark.parametrize(
