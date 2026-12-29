@@ -4,6 +4,7 @@ A count the provider did not report is ``None``, never 0. These counts stay
 out of ``ReviewResponse``: the model fills that schema in and could invent them.
 """
 
+import json
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
@@ -14,8 +15,8 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ConfigDict
 
 
-class ReviewUsage(BaseModel):
-    """Totals over every model call; ``None`` means unknown.
+class CallUsage(BaseModel):
+    """Token counts for one model call; ``None`` means unknown.
 
     ``input_tokens`` leaves out cached tokens, so the whole prompt is
     ``input_tokens + cache_read_tokens + cache_write_tokens``.
@@ -23,37 +24,60 @@ class ReviewUsage(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    model_calls: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
 
-    def to_metadata(self) -> dict[str, str]:
-        """Return event metadata, leaving unknown counts out."""
 
-        return {
+class ReviewUsage(CallUsage):
+    """Totals over every model call, and the counts of each call in order.
+
+    ``calls`` is ``None`` when only the totals were stored.
+    """
+
+    model_calls: int | None = None
+    calls: tuple[CallUsage, ...] | None = None
+
+    def to_metadata(self) -> dict[str, str]:
+        """Return event metadata, leaving unknown counts out.
+
+        A single call is left out too: it equals the totals, and versions
+        before 0.4.0 cannot read a review that has ``calls``.
+        """
+
+        metadata = {
             key: str(count)
-            for key, count in self.model_dump().items()
+            for key, count in self.model_dump(exclude={"calls"}).items()
             if count is not None
         }
+        if self.calls is not None and len(self.calls) > 1:
+            metadata["calls"] = json.dumps([call.model_dump() for call in self.calls])
+        return metadata
 
     @classmethod
     def from_metadata(cls, metadata: Mapping[str, str]) -> "ReviewUsage":
-        return cls.model_validate(
-            {key: metadata[key] for key in USAGE_METADATA_KEYS if key in metadata}
+        totals = cls.model_validate(
+            {key: metadata[key] for key in _TOTALS if key in metadata}
         )
+        calls = None
+        if "calls" in metadata:
+            calls = json.loads(metadata["calls"])
+        elif totals.model_calls == 1:
+            calls = [totals.model_dump(include=set(_TOKEN_COUNTS))]
+        return cls.model_validate({**totals.model_dump(), "calls": calls})
 
 
 USAGE_METADATA_KEYS = frozenset(ReviewUsage.model_fields)
-_TOKEN_COUNTS = tuple(key for key in ReviewUsage.model_fields if key != "model_calls")
+_TOKEN_COUNTS = tuple(CallUsage.model_fields)
+_TOTALS = ("model_calls", *_TOKEN_COUNTS)
 
 
 class UsageRecorder:
     """Collects usage for one review, including one that ends in an error."""
 
     def __init__(self) -> None:
-        self._calls: list[ReviewUsage] = []
+        self._calls: list[CallUsage] = []
         self._stored: ReviewUsage | None = None
 
     @contextmanager
@@ -77,7 +101,7 @@ class UsageRecorder:
 
     @property
     def usage(self) -> ReviewUsage | None:
-        """Return the totals, or ``None`` when no model was called."""
+        """Return totals and calls, or ``None`` when no model was called."""
 
         if self._stored is not None:
             return self._stored
@@ -87,7 +111,7 @@ class UsageRecorder:
         for key in _TOKEN_COUNTS:
             counts = [getattr(call, key) for call in self._calls]
             totals[key] = None if None in counts else sum(counts)
-        return ReviewUsage(**totals)
+        return ReviewUsage(**totals, calls=tuple(self._calls))
 
 
 class _ReplyUsageReader(BaseCallbackHandler):
@@ -98,7 +122,7 @@ class _ReplyUsageReader(BaseCallbackHandler):
     """
 
     def __init__(self) -> None:
-        self.usage = ReviewUsage()
+        self.usage = CallUsage()
 
     def on_llm_end(self, response: LLMResult, **_kwargs: Any) -> None:
         message = getattr(response.generations[0][0], "message", None)
@@ -110,7 +134,7 @@ class _ReplyUsageReader(BaseCallbackHandler):
             self.usage = _inclusive_usage(getattr(message, "usage_metadata", None))
 
 
-def _anthropic_usage(raw: Mapping[str, Any] | None) -> ReviewUsage:
+def _anthropic_usage(raw: Mapping[str, Any] | None) -> CallUsage:
     """Read Anthropic's own usage, whose input count excludes cached tokens.
 
     LangChain's ``usage_metadata`` adds the cached tokens to the input count
@@ -118,7 +142,7 @@ def _anthropic_usage(raw: Mapping[str, Any] | None) -> ReviewUsage:
     """
 
     raw = raw or {}
-    return ReviewUsage(
+    return CallUsage(
         input_tokens=raw.get("input_tokens"),
         output_tokens=raw.get("output_tokens"),
         cache_read_tokens=raw.get("cache_read_input_tokens"),
@@ -126,7 +150,7 @@ def _anthropic_usage(raw: Mapping[str, Any] | None) -> ReviewUsage:
     )
 
 
-def _inclusive_usage(metadata: Mapping[str, Any] | None) -> ReviewUsage:
+def _inclusive_usage(metadata: Mapping[str, Any] | None) -> CallUsage:
     """Read OpenAI or OpenRouter usage, whose input count includes cached tokens.
 
     The raw usage is not on the message for OpenRouter or for OpenAI's
@@ -145,7 +169,7 @@ def _inclusive_usage(metadata: Mapping[str, Any] | None) -> ReviewUsage:
         # separately; those tokens are ordinary input.
         uncached = total_input - cache_read - (cache_write or 0)
         input_tokens = uncached if uncached >= 0 else None
-    return ReviewUsage(
+    return CallUsage(
         input_tokens=input_tokens,
         output_tokens=metadata.get("output_tokens") or None,
         cache_read_tokens=cache_read,

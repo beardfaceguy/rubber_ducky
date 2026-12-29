@@ -40,14 +40,26 @@ FULL_USAGE = {
 }
 
 
-def usage(calls, input_tokens, output_tokens, cache_read, cache_write):
+def call_usage(input_tokens, output_tokens, cache_read, cache_write):
     return {
-        "model_calls": calls,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cache_read_tokens": cache_read,
         "cache_write_tokens": cache_write,
     }
+
+
+FULL_CALL = call_usage(10, 5, 100, 7)
+UNKNOWN_CALL = call_usage(None, None, None, None)
+
+
+def usage(model_calls, *totals, calls=None):
+    """Expected usage; the list of a single call follows from the totals."""
+
+    counts = call_usage(*totals)
+    if model_calls == 1:
+        calls = [counts]
+    return {"model_calls": model_calls, **counts, "calls": calls}
 
 
 @pytest.fixture(autouse=True)
@@ -232,10 +244,16 @@ def test_openai_service_tier_keeps_cache_counts(service, capsys, tier) -> None:
 @pytest.mark.parametrize(
     ("second", "expected"),
     [
-        pytest.param(FULL_USAGE, usage(2, 20, 10, 200, 14), id="both-known"),
+        pytest.param(
+            FULL_USAGE,
+            usage(2, 20, 10, 200, 14, calls=[FULL_CALL, FULL_CALL]),
+            id="both-known",
+        ),
         pytest.param(
             {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3},
-            usage(2, 11, 7, 103, None),
+            usage(
+                2, 11, 7, 103, None, calls=[FULL_CALL, call_usage(1, 2, 3, None)]
+            ),
             id="one-count-unknown",
         ),
     ],
@@ -264,7 +282,9 @@ def test_failed_review_reports_usage_of_every_call(service, capsys) -> None:
 
     assert code == 2
     assert error["ok"] is False
-    assert error["usage"] == usage(2, 20, 10, 200, 14)
+    assert error["usage"] == usage(
+        2, 20, 10, 200, 14, calls=[FULL_CALL, FULL_CALL]
+    )
 
 
 def test_call_without_a_reply_has_unknown_counts(service, capsys) -> None:
@@ -273,7 +293,9 @@ def test_call_without_a_reply_has_unknown_counts(service, capsys) -> None:
     )
 
     assert code == 5
-    assert error["usage"] == usage(2, None, None, None, None)
+    assert error["usage"] == usage(
+        2, None, None, None, None, calls=[FULL_CALL, UNKNOWN_CALL]
+    )
 
 
 def test_configuration_error_before_any_call_has_no_usage(
@@ -308,7 +330,8 @@ def test_commands_without_a_model_call_have_no_usage(tmp_path, capsys) -> None:
     assert "usage" not in json.loads(capsys.readouterr().out)
 
 
-def test_repeated_plan_review_returns_stored_usage(tmp_path, capsys) -> None:
+@pytest.fixture
+def plan_service(tmp_path: Path) -> PlanReviewService:
     service = PlanReviewService(tmp_path)
     service.start(
         "thread",
@@ -324,17 +347,63 @@ def test_repeated_plan_review_returns_stored_usage(tmp_path, capsys) -> None:
             ),
         ),
     )
+    return service
+
+
+def test_repeated_plan_review_returns_stored_usage(plan_service, capsys) -> None:
     reported = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 0}
 
     _code, first = run_review(
-        service, capsys, anthropic_reply(reported), main=plan_main
+        plan_service, capsys, anthropic_reply(reported), main=plan_main
     )
     # No replies: a second model call would fail.
-    code, repeated = run_review(service, capsys, main=plan_main)
+    code, repeated = run_review(plan_service, capsys, main=plan_main)
 
     assert code == 0
     assert first["usage"] == usage(1, 10, 5, 0, None)
     assert repeated == first
+
+
+def test_repeated_review_returns_the_stored_counts_of_each_call(
+    plan_service, capsys
+) -> None:
+    second = {"input_tokens": 1, "output_tokens": 2}
+
+    _code, first = run_review(
+        plan_service,
+        capsys,
+        anthropic_reply(FULL_USAGE, INVALID),
+        anthropic_reply(second),
+        main=plan_main,
+    )
+    code, repeated = run_review(plan_service, capsys, main=plan_main)
+
+    assert code == 0
+    assert first["usage"] == usage(
+        2, 11, 7, None, None, calls=[FULL_CALL, call_usage(1, 2, None, None)]
+    )
+    assert repeated == first
+
+
+def test_totals_stored_without_their_calls_report_unknown_calls(service) -> None:
+    # Versions before 0.4.0 stored only the totals.
+    service.submit(
+        "thread",
+        "review-1",
+        ReviewResponse.model_validate(APPROVAL),
+        metadata={
+            "provider": "local",
+            "model": "offline-model",
+            "validation_attempts": "2",
+            "model_calls": "2",
+            "output_tokens": "10",
+        },
+    )
+    recorder = UsageRecorder()
+
+    local_review(service, None, recorder)
+
+    assert recorder.usage.model_dump(mode="json") == usage(2, None, 10, None, None)
 
 
 def test_review_stored_without_usage_still_loads(service) -> None:
@@ -354,7 +423,7 @@ def test_review_stored_without_usage_still_loads(service) -> None:
 
     assert state == service.status("thread")
     assert recorder.usage == ReviewUsage()
-    assert recorder.usage.model_dump() == usage(None, None, None, None, None)
+    assert recorder.usage.model_dump(mode="json") == usage(None, None, None, None, None)
 
 
 def test_model_without_callbacks_has_unknown_counts(service) -> None:
@@ -366,7 +435,7 @@ def test_model_without_callbacks_has_unknown_counts(service) -> None:
 
     local_review(service, ParsedAnswerModel(), recorder)
 
-    assert recorder.usage.model_dump() == usage(1, None, None, None, None)
+    assert recorder.usage.model_dump(mode="json") == usage(1, None, None, None, None)
 
 
 def test_concurrent_reviews_with_different_counts_do_not_conflict(service) -> None:

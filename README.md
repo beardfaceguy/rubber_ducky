@@ -320,11 +320,25 @@ The JSON output of `review` has a top-level `usage` object:
 ```json
 {
   "usage": {
-    "model_calls": 1,
-    "input_tokens": 1200,
-    "output_tokens": 340,
+    "model_calls": 2,
+    "input_tokens": 2500,
+    "output_tokens": 640,
     "cache_read_tokens": 0,
-    "cache_write_tokens": null
+    "cache_write_tokens": null,
+    "calls": [
+      {
+        "input_tokens": 1200,
+        "output_tokens": 340,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0
+      },
+      {
+        "input_tokens": 1300,
+        "output_tokens": 300,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": null
+      }
+    ]
   }
 }
 ```
@@ -335,8 +349,10 @@ The JSON output of `review` has a top-level `usage` object:
 - `output_tokens`: tokens the model wrote.
 - `cache_read_tokens`: prompt tokens read from the provider's cache.
 - `cache_write_tokens`: prompt tokens written to the provider's cache.
+- `calls`: the same four counts for each model call, in the order they were made. All
+  four are `null` for a call that failed before its reply arrived.
 
-Each count is a total over every model call made for the review. `null` means
+Each count outside `calls` is a total over every model call made for the review. `null` means
 unknown, not 0: if the provider left a count out of any call, that total is `null`.
 OpenAI and OpenRouter include cached tokens in their input count. If they don't say
 how many were cached, `input_tokens` is `null` too.
@@ -348,7 +364,8 @@ and MCP tool errors don't include it.
 
 The counts are stored with the review event and in the audit log. Repeating an event
 ID (with `rubber-ducky-plan review` or a `generate` tool) returns the stored counts;
-they are all `null` for reviews made before 0.2.0.
+they are all `null` for reviews made before 0.2.0. `calls` is `null` for those, and for
+reviews made before 0.4.0 with more than one model call.
 
 ### Going back to an older version
 
@@ -358,6 +375,8 @@ to go back.
 
 - 0.1.0 cannot read reviews with token counts (added in 0.2.0).
 - 0.2.0 and older cannot read reviews with withdrawn concerns (added in 0.3.0).
+- 0.3.2 and older cannot read reviews that took more than one model call and were made
+  by 0.4.0 or later.
 
 ## MCP
 
