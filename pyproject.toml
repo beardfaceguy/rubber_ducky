@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rubber-ducky"
-version = "0.3.2"
+version = "0.4.0"
 description = "Deterministic protocol engine for agent-to-agent code and plan review"
 requires-python = ">=3.12"
 license = "MIT"
