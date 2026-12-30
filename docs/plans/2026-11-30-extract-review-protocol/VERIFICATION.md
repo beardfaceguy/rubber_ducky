@@ -1,6 +1,6 @@
-# Protocol extraction verification — INFRA-244
+# Protocol extraction verification
 
-Date: 2026-12-01. Scope: company `meetalix/rubber_ducky`. This record does not change dbunk’s pin.
+Date: 2026-12-01. Scope: the application repository. This record does not change dbunk’s pin.
 
 ## Source identity
 
@@ -10,10 +10,10 @@ Distribution: `rubber-ducky-protocol`. Imports: `rubber_ducky_protocol.models` a
 | Evidence | Result |
 | --- | --- |
 | Raw `skill/references/review-protocol.md` against selected `f070f1278df11564f9dff42af4d6719a25bafbec` | SHA-256 `45dc7774e5dc3e75a0cb2e9e87f34ebc21f0f25a9710cd19c922510e37a91169` in both trees. |
-| `models.py` | Identical bytes at the selected reference, company baseline, and `P`. SHA-256 `c480f6ad68cddc9c0352da20715a2665539f189957e62b85d55e0b3866dcfc57`. |
-| `lifecycle.py` | Against company `3b72b16df1022575e2a2dd820f0b7325b5fd81f5`, only the model import changes. Against `f070f12`, the additional difference is the accepted `next_concern_number` refactor. Candidate SHA-256 `ccaefc49d1c54e738388740d581395dbb1e7bd726dfd6d0deca6a83759deb6eb`. |
+| `models.py` | Identical bytes at the selected reference, application baseline, and `P`. SHA-256 `c480f6ad68cddc9c0352da20715a2665539f189957e62b85d55e0b3866dcfc57`. |
+| `lifecycle.py` | Against application `3b72b16df1022575e2a2dd820f0b7325b5fd81f5`, only the model import changes. Against `f070f12`, the additional difference is the accepted `next_concern_number` refactor. Candidate SHA-256 `ccaefc49d1c54e738388740d581395dbb1e7bd726dfd6d0deca6a83759deb6eb`. |
 
-Reproduce both file comparisons from a company clone with the named reference commit fetched read-only. Run under Bash. A difference against the historical lifecycle is expected.
+Reproduce both file comparisons from an application clone with the named reference commit fetched read-only. Run under Bash. A difference against the historical lifecycle is expected.
 
 ```bash
 P=c9d14ab8053fbc9265e8507077d5686c78359bd5
@@ -46,4 +46,4 @@ uv run --locked pytest -q tests/core/test_protocol_migration.py -rs → 1 passed
 
 The [regression](../../../tests/core/test_protocol_migration.py) starts real old CLI processes and verifies old module bytes in checkpoint data. It compares the complete recovered state, ordered journal rows, audit markers and artifact digests before accepting another event. Only the target thread advanced. The other thread's journal, checkpoints, writes and audit files stayed unchanged. The [recovery instructions](../../../README.md#resume-a-review-created-before-the-protocol-extraction) also reproduced the original status JSON byte for byte on a separate saved fixture.
 
-Run the same migration lane on the final integration head and merged application SHA. Record those SHAs and actual results in [INFRA-244](https://linear.app/meetalix/issue/INFRA-244). A skip or an unset old interpreter is not a successful migration test. The maintainer’s authenticated install did not verify access under dbunk’s CI identity.
+Run the same migration lane on the final integration head and merged application SHA. Record those SHAs and actual results. A skip or an unset old interpreter is not a successful migration test. The maintainer’s authenticated install did not verify access under dbunk’s CI identity.

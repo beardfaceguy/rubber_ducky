@@ -18,7 +18,7 @@ skill. This skill only routes; it performs no review itself.
 - **A proposed plan or design** — an objective with ordered steps and
   acceptance criteria, not yet implemented → use **`rubber_ducky_plan`**. The
   reviewed payload is a structured plan document.
-- **A Proposed company ADR** — exact ADR Markdown plus an immutable evidence
+- **A Proposed ADR** — exact ADR Markdown plus an immutable evidence
   JSON artifact → use **`rubber_ducky_adr`**. The reviewer response must come
   from a separate read-only context; this mode has no automatic generation.
 

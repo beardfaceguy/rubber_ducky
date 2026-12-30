@@ -2,9 +2,9 @@
 
 Status: Draft
 Date: 2026-10-05
-Spec: https://linear.app/meetalix/project/rubber-ducky-alix-port-4201a2d28a3c
+Spec: Not public.
 ADRs: 2026-10-05-rubber-ducky-adr-review-mode, 2026-10-05-adr-evidence-handoff (accepted)
-Branch: infra-107-adr-review-mode-plan
+Branch: adr-review-mode-plan
 
 ## Goal
 
@@ -37,7 +37,7 @@ behavior and saved sessions remain compatible.
 - Automatic ADR reviewer generation or repository tools on `ReviewerAdapter`.
 - Changes to Review Protocol v1.3 rounds, events, verdicts, or terminal states.
 - Replacing, removing, or converting the existing plan review mode.
-- Company PLAN.md or TASKS.md authoring/review.
+- PLAN.md or TASKS.md authoring/review.
 - Changes to code review behavior or public contracts.
 - Human accept/reject/supersede operations.
 - Review-conversation datasets, raw model-output retention, training, export,
@@ -219,7 +219,7 @@ rubber-ducky-adr-mcp = "rubber_ducky.adr.mcp_server:run"
 ```
 
 The unified `rubber-ducky-mcp` registers code, plan, and ADR tools. The router
-skill routes exact company ADR Markdown/evidence to `rubber_ducky_adr`; it does
+skill routes exact ADR Markdown/evidence to `rubber_ducky_adr`; it does
 not route ADRs through plan mode.
 
 ## Error and edge behavior
