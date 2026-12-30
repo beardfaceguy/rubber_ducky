@@ -25,6 +25,7 @@ from rubber_ducky.core.json_output import (
     DEFAULT_MAX_TOKENS,
     JsonOutputModel,
     rejects_forced_tool_calls,
+    supports_openai_json_output,
 )
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -153,8 +154,18 @@ def _anthropic_provider(
     )
 
 
+def _openai_provider(
+    config: ReviewerModelConfig,
+    credential: str | None,
+) -> StructuredOutputModel:
+    model = _langchain_provider(config, credential)
+    if not supports_openai_json_output(config.model):
+        return model
+    return JsonOutputModel(model, strict=True)
+
+
 _BUILTIN_PROVIDERS = {
-    "openai": ProviderDefinition(_langchain_provider),
+    "openai": ProviderDefinition(_openai_provider),
     "anthropic": ProviderDefinition(_anthropic_provider),
     "openrouter": ProviderDefinition(_langchain_provider),
 }

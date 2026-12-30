@@ -133,6 +133,33 @@ class _ReplyUsageReader(BaseCallbackHandler):
         elif provider in ("openai", "openrouter"):
             self.usage = _inclusive_usage(getattr(message, "usage_metadata", None))
 
+    def on_llm_error(self, error: BaseException, **_kwargs: Any) -> None:
+        self.usage = _usage_from_error(error)
+
+
+def _usage_from_error(error: BaseException) -> CallUsage:
+    """Read the usage of a chat completion that the OpenAI package refused.
+
+    It refuses an answer that was cut off or filtered. LangChain attaches the
+    HTTP response to that error; failed requests have one too, without usage.
+    """
+
+    try:
+        raw = error.response.json()["usage"]  # type: ignore[attr-defined]
+        details = raw.get("prompt_tokens_details") or {}
+        return _inclusive_usage(
+            {
+                "input_tokens": raw.get("prompt_tokens"),
+                "output_tokens": raw.get("completion_tokens"),
+                "input_token_details": {
+                    "cache_read": details.get("cached_tokens"),
+                    "cache_creation": details.get("cache_write_tokens"),
+                },
+            }
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return CallUsage()
+
 
 def _anthropic_usage(raw: Mapping[str, Any] | None) -> CallUsage:
     """Read Anthropic's own usage, whose input count excludes cached tokens.

@@ -257,6 +257,32 @@ The limit is 16,000 tokens unless you set `max_tokens` in `options`. A review th
 reaches it fails with an error and is not recorded. The Anthropic SDK also needs a
 `timeout` in `options` for limits above about 21,000.
 
+### OpenAI reviewer
+
+With the `openai` provider, models are asked for JSON output that follows a strict
+schema. `gpt-3.5` and the first `gpt-4` models don't support that and get a tool call.
+
+To use an OpenAI model through a gateway, set `base_url`, including `/v1`:
+
+```json
+{
+  "reviewer": {
+    "provider": "openai",
+    "model": "YOUR_MODEL_ID",
+    "api_key_env": "LLM_PROVIDER_KEY",
+    "options": {
+      "base_url": "https://gateway.example.com/v1",
+      "max_tokens": 16000
+    }
+  }
+}
+```
+
+rubber-ducky sends no output limit unless you set `max_tokens`, so the provider's own
+limit applies. A model's reasoning counts toward it. A review that reaches the limit,
+is refused or is stopped by the content filter fails with an error, is not retried and
+is not recorded. Its token counts are still reported.
+
 ### OpenRouter reviewer
 
 OpenRouter uses LangChain's native `langchain-openrouter` integration. Set

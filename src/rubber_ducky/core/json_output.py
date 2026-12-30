@@ -1,15 +1,18 @@
-"""Structured answers from Claude models that reject a forced tool call.
+"""Structured answers read from the model's raw reply.
 
 LangChain asks Claude for structured output by forcing a tool call. Newer Claude
 models refuse that request, so they are asked for JSON that follows the schema.
 They also always think first, and the thinking counts toward the output limit.
+
+OpenAI models are asked for JSON anyway, but the OpenAI package checks it before
+LangChain reports the reply, so a bad answer would lose its token counts.
 """
 
 import json
 from typing import Any
 
 from langchain_core.messages import BaseMessage
-from langchain_core.runnables import Runnable, RunnableLambda
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from pydantic import BaseModel
 
 from rubber_ducky.core.adapters import StructuredOutputModel
@@ -41,11 +44,20 @@ def rejects_forced_tool_calls(model_name: str) -> bool:
     return model_name.replace(".", "-").startswith(_NO_FORCED_TOOL_CALLS)
 
 
-class JsonOutputModel:
-    """Asks a LangChain Anthropic model for JSON output, not a tool call."""
+def supports_openai_json_output(model_name: str) -> bool:
+    # LangChain falls back to a tool call for these older models.
+    return model_name != "gpt-4" and not model_name.startswith(("gpt-3", "gpt-4-"))
 
-    def __init__(self, model: StructuredOutputModel) -> None:
+
+class JsonOutputModel:
+    """Asks a LangChain model for JSON output, and checks the reply itself.
+
+    ``output_options`` are added to every ``with_structured_output`` call.
+    """
+
+    def __init__(self, model: StructuredOutputModel, **output_options: Any) -> None:
         self._model = model
+        self._output_options = output_options
 
     def with_structured_output(
         self,
@@ -56,9 +68,21 @@ class JsonOutputModel:
             _with_every_property_required(schema.model_json_schema()),
             method="json_schema",
             include_raw=True,
+            **self._output_options,
             **kwargs,
         )
-        return runnable | RunnableLambda(lambda output: _answer(output["raw"]))
+
+        def answer(messages: Any, config: RunnableConfig) -> object:
+            try:
+                output = runnable.invoke(messages, config)
+            except Exception as error:
+                stop_reason = _OPENAI_STOP_ERRORS.get(type(error).__name__)
+                if stop_reason is None:
+                    raise
+                raise _unusable(stop_reason) from error
+            return _answer(output["raw"])
+
+        return RunnableLambda(answer)
 
 
 def _with_every_property_required(schema: dict[str, Any]) -> dict[str, Any]:
@@ -75,18 +99,52 @@ def _with_every_property_required(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
+_CUT_OFF = (
+    "the reviewer model reached its output limit before it finished; "
+    "set or raise reviewer.options.max_tokens"
+)
+_UNUSABLE = {
+    "max_tokens": _CUT_OFF,
+    "max_output_tokens": _CUT_OFF,
+    "refusal": "the reviewer model declined to answer",
+    "content_filter": "the provider's content filter stopped the reviewer's answer",
+}
+# The OpenAI package raises these for chat completions. It is an optional
+# dependency, so they are recognised by name.
+_OPENAI_STOP_ERRORS = {
+    "LengthFinishReasonError": "max_tokens",
+    "ContentFilterFinishReasonError": "content_filter",
+}
+
+
+def _unusable(stop_reason: str) -> UnusableReviewerAnswer:
+    explanation = _UNUSABLE.get(
+        stop_reason, f"the reviewer model stopped before it finished: {stop_reason}"
+    )
+    return UnusableReviewerAnswer(explanation)
+
+
 def _answer(message: BaseMessage) -> object:
     """Return the parsed answer, or its text for the caller to reject."""
 
-    stop_reason = message.response_metadata.get("stop_reason")
-    if stop_reason == "max_tokens":
-        raise UnusableReviewerAnswer(
-            "the reviewer model reached its output limit before it finished; "
-            "raise reviewer.options.max_tokens"
-        )
-    if stop_reason == "refusal":
-        raise UnusableReviewerAnswer("the reviewer model declined to answer")
+    metadata = message.response_metadata
+    if metadata.get("stop_reason") in _UNUSABLE:
+        raise _unusable(metadata["stop_reason"])
+    if metadata.get("status") == "incomplete":  # OpenAI's Responses API
+        details = metadata.get("incomplete_details") or {}
+        raise _unusable(details.get("reason") or "unknown reason")
+    if _is_openai_refusal(message):
+        raise _unusable("refusal")
     try:
         return json.loads(message.text)
     except json.JSONDecodeError:
         return message.text
+
+
+def _is_openai_refusal(message: BaseMessage) -> bool:
+    if message.additional_kwargs.get("refusal"):
+        return True
+    return isinstance(message.content, list) and any(
+        isinstance(block, dict) and block.get("type") == "refusal"
+        for block in message.content
+    )
