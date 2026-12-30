@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 import rubber_ducky.core.reviewer_config as config_module
+from rubber_ducky.core.json_output import JsonOutputModel
 from rubber_ducky.core.reviewer_config import (
     ProviderDefinition,
     ReviewerConfigurationError,
@@ -314,7 +315,7 @@ def test_factory_builds_selected_provider_and_model_without_network(
         environment={"CUSTOM_OPENAI_KEY": "runtime-secret"},
     )
 
-    assert model is sentinel
+    assert isinstance(model, JsonOutputModel)
     assert captured == {
         "model": "gpt-configured",
         "model_provider": "openai",
