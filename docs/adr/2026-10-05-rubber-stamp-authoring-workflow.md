@@ -3,15 +3,15 @@
 Status: Superseded
 Date: 2026-10-05
 Deciders: Patrick Clawson
-Consulted: Infrastructure team; rubber_stamp and rubber_ducky project evidence
-Informed: Infrastructure team
-Spec: https://linear.app/meetalix/project/rubber-stamp-9973c4ed4dde
+Consulted: rubber_stamp and rubber_ducky project evidence
+Informed: None recorded.
+Spec: Not public.
 Supersedes:
-Superseded by: https://github.com/meetalix/rubber_stamp/blob/main/docs/adr/2026-10-06-human-authored-adr-filing.md
+Superseded by: The rubber_stamp decision of 2026-10-06, human-authored ADR filing.
 
 ## Context
 
-The company process requires a Linear spec and one Proposed ADR per
+The process requires a Linear spec and one Proposed ADR per
 consequential decision before implementation planning. ADR authoring requires
 repository and Linear access, discovery of existing decisions and vocabulary,
 verification of `path::symbol` anchors, and comparison of serious
@@ -43,14 +43,14 @@ runtime boundary should it adopt?
 ## Decision
 
 Supersession recorded 2026-10-06: the project owner explicitly accepted the
-human-authored filing replacement in [rubber_stamp PR #6](https://github.com/meetalix/rubber_stamp/pull/6#pullrequestreview-5432200079).
+human-authored filing replacement in rubber_stamp PR 6.
 The historical decision below is retained for traceability, not authority for
 new agent-authoring implementation. The evidence-handoff and rubber_ducky ADR
 review-mode decisions remain unchanged. Existing code, transports, and journals
 are preserved pending separately reviewed retirement.
 
 We will implement rubber_stamp v1 as a separate Python application and package
-in its own `meetalix/rubber_stamp` repository.
+in its own repository.
 
 The application will use:
 
@@ -131,7 +131,7 @@ A later reviewer or agent checks compliance by:
   module dependency;
 - verifying missing Linear scope or unverifiable anchors stop authoring with a
   blocker;
-- verifying the produced ADRs use the company template and remain Proposed;
+- verifying the produced ADRs use the required template and remain Proposed;
 - verifying independent review runs in a distinct context; and
 - verifying no hosted service, queue, shared package, or acceptance operation
   is introduced in the v1 plan.

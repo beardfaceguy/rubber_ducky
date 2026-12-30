@@ -22,8 +22,8 @@ Date: 2026-12-01
 - **rubber_stamp** — the separate human-authored ADR filing application under
   the accepted desktop pivot. The old agent-authoring workflow is Superseded;
   existing code/journals are preserved. rubber_ducky's ADR reviewer mode remains
-  independent and unchanged. See the replacement decision in
-  `meetalix/rubber_stamp/docs/adr/2026-10-06-human-authored-adr-filing.md`.
+  independent and unchanged. The replacement decision is dated 2026-10-06
+  and belongs to rubber_stamp.
 
 ## Where
 

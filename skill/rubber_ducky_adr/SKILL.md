@@ -6,7 +6,7 @@ disable-model-invocation: false
 
 # Rubber Ducky — ADR Review
 
-Use this mode for a Proposed company ADR plus its versioned evidence JSON.
+Use this mode for a Proposed ADR plus its versioned evidence JSON.
 Read the complete [Review Protocol](../references/review-protocol.md) first.
 
 ## Boundaries

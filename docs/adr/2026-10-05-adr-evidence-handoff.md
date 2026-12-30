@@ -3,9 +3,9 @@
 Status: Accepted
 Date: 2026-10-05
 Deciders: Patrick Clawson
-Consulted: Infrastructure team; rubber_stamp and rubber_ducky project evidence
-Informed: Infrastructure team
-Spec: https://linear.app/meetalix/project/rubber-stamp-9973c4ed4dde
+Consulted: rubber_stamp and rubber_ducky project evidence
+Informed: None recorded.
+Spec: Not public.
 Supersedes:
 Superseded by:
 

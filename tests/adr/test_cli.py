@@ -18,7 +18,7 @@ def test_adr_cli_start_then_status_preserves_evidence_bytes(
     request_path.write_text(
         json.dumps(
             {
-                "task_id": "INFRA-108",
+                "task_id": "ADR-108",
                 "title": "Add ADR mode",
                 "proposed_solution": "Reuse protocol v1.3.",
                 "adr_markdown": markdown,
@@ -27,7 +27,7 @@ def test_adr_cli_start_then_status_preserves_evidence_bytes(
                 "evidence": {
                     "schema_version": "1.0",
                     "relative_path": (
-                        "INFRA-108-adr-cli/artifacts/"
+                        "ADR-108-adr-cli/artifacts/"
                         "round-1-request-evidence.json"
                     ),
                     "sha256": sha256(evidence_json.encode()).hexdigest(),

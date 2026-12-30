@@ -5,7 +5,7 @@ Date: 2026-11-30
 Deciders: Patrick Clawson
 Consulted: None recorded.
 Informed: None recorded.
-Spec: https://linear.app/meetalix/issue/INFRA-244
+Spec: Not public.
 Supersedes: None.
 Superseded by: None.
 
@@ -56,4 +56,4 @@ Revisit if a supported checkpoint format contains authoritative data absent from
 
 ## Open questions
 
-Depends on `2026-11-30-extract-company-review-protocol`. No additional product choice is known. Acceptance does not establish that migration works; the pre-extraction recovery check must pass before delivery.
+Depends on `2026-11-30-extract-review-protocol`. No additional product choice is known. Acceptance does not establish that migration works; the pre-extraction recovery check must pass before delivery.

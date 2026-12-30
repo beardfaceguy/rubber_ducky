@@ -37,7 +37,7 @@ def test_adr_mcp_exposes_five_tools_without_generate(tmp_path: Path) -> None:
             "thread_id": "adr-1",
             "slug": "mcp",
             "request": {
-                "task_id": "INFRA-108",
+                "task_id": "ADR-108",
                 "title": "Add ADR mode",
                 "proposed_solution": "Reuse protocol v1.3.",
                 "adr_markdown": markdown,
@@ -46,7 +46,7 @@ def test_adr_mcp_exposes_five_tools_without_generate(tmp_path: Path) -> None:
                 "evidence": {
                     "schema_version": "1.0",
                     "relative_path": (
-                        "INFRA-108-mcp/artifacts/"
+                        "ADR-108-mcp/artifacts/"
                         "round-1-request-evidence.json"
                     ),
                     "sha256": sha256(evidence_json.encode()).hexdigest(),

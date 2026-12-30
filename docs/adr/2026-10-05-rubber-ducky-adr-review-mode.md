@@ -3,9 +3,9 @@
 Status: Accepted
 Date: 2026-10-05
 Deciders: Patrick Clawson
-Consulted: Infrastructure team; rubber_stamp and rubber_ducky project evidence
-Informed: Infrastructure team
-Spec: https://linear.app/meetalix/project/rubber-ducky-alix-port-4201a2d28a3c
+Consulted: rubber_stamp and rubber_ducky project evidence
+Informed: None recorded.
+Spec: Not public.
 Supersedes:
 Superseded by:
 
@@ -17,8 +17,8 @@ CLI, MCP, and skill bindings. The shared core already provides deterministic
 rounds, caller-submitted reviewer responses, durable replay, artifact hashing,
 audit projection, and human escalation.
 
-Neither existing mode represents a company ADR. Code review requires a diff.
-Plan review requires a custom `PlanDocument` that omits required company
+Neither existing mode represents an ADR. Code review requires a diff.
+Plan review requires a custom `PlanDocument` that omits required
 PLAN.md sections and is not an ADR template. Treating ADR Markdown as either
 payload would blur public contracts and make future compatibility unclear.
 Keeping ADR negotiation entirely outside rubber_ducky would preserve current
@@ -73,7 +73,7 @@ human review, or authorize a PLAN.md. GitHub review and an explicit human edit
 to the ADR file remain the only acceptance mechanism.
 
 The code and plan modes, protocol v1.3, their saved sessions, and their
-public interfaces will remain unchanged. Candidate protocol changes, company
+public interfaces will remain unchanged. Candidate protocol changes,
 PLAN.md review, TASKS.md, datasets, and raw model-output retention are outside
 this decision.
 
@@ -82,7 +82,7 @@ this decision.
 ### A. Pass ADR Markdown through the existing plan mode — rejected
 
 This is the obvious shortcut. Rejected because `PlanDocument` is a different
-typed contract, does not represent the company ADR template, and would make
+typed contract, does not represent the ADR template, and would make
 plan compatibility depend on hidden ADR-specific behavior.
 
 ### B. Add a generic document-review mode — rejected
@@ -148,7 +148,7 @@ A later reviewer or agent checks compliance by:
 - `src/rubber_ducky/code/models.py::CodeReviewState` — existing mode binding
   pattern for concrete request/rebuttal checkpoint reconstruction.
 - `src/rubber_ducky/plan/models.py::PlanDocument` — the current plan payload is
-  not a company ADR and must not be reused as one.
+  not an ADR and must not be reused as one.
 - `src/rubber_ducky/code/mcp_server.py::register_tools` — existing public
   per-mode tool registration pattern.
 - `src/rubber_ducky/mcp_server.py::server` — unified server currently mounts

@@ -36,7 +36,7 @@ def test_service_starts_review_with_exact_evidence_artifact(tmp_path: Path) -> N
     markdown = adr_markdown()
     evidence_json = make_evidence_json(markdown)
     request = AdrReviewRequest(
-        task_id="INFRA-108",
+        task_id="ADR-108",
         title="Add ADR review mode",
         proposed_solution="Reuse protocol v1.3.",
         adr_markdown=markdown,
@@ -45,7 +45,7 @@ def test_service_starts_review_with_exact_evidence_artifact(tmp_path: Path) -> N
         evidence=AdrEvidenceReference(
             schema_version="1.0",
             relative_path=(
-                "INFRA-108-adr-review/artifacts/"
+                "ADR-108-adr-review/artifacts/"
                 "round-1-request-evidence.json"
             ),
             sha256=sha256(evidence_json.encode()).hexdigest(),
@@ -63,7 +63,7 @@ def test_service_starts_review_with_exact_evidence_artifact(tmp_path: Path) -> N
     evidence_path = (
         tmp_path
         / "rubber_ducky"
-        / "INFRA-108-adr-review"
+        / "ADR-108-adr-review"
         / "artifacts"
         / "round-1-request-evidence.json"
     )
@@ -87,7 +87,7 @@ def test_start_rejects_non_generated_evidence_path_before_artifact_write(
     markdown = adr_markdown()
     evidence_json = make_evidence_json(markdown)
     request = AdrReviewRequest(
-        task_id="INFRA-108",
+        task_id="ADR-108",
         title="Add ADR review mode",
         proposed_solution="Reuse protocol v1.3.",
         adr_markdown=markdown,
@@ -115,7 +115,7 @@ def test_start_rejects_evidence_hash_before_artifact_write(tmp_path: Path) -> No
     markdown = adr_markdown()
     evidence_json = make_evidence_json(markdown)
     request = AdrReviewRequest(
-        task_id="INFRA-108",
+        task_id="ADR-108",
         title="Add ADR review mode",
         proposed_solution="Reuse protocol v1.3.",
         adr_markdown=markdown,
@@ -124,7 +124,7 @@ def test_start_rejects_evidence_hash_before_artifact_write(tmp_path: Path) -> No
         evidence=AdrEvidenceReference(
             schema_version="1.0",
             relative_path=(
-                "INFRA-108-adr-review/artifacts/"
+                "ADR-108-adr-review/artifacts/"
                 "round-1-request-evidence.json"
             ),
             sha256="0" * 64,
@@ -148,7 +148,7 @@ def test_start_rejects_unknown_or_private_evidence_fields(tmp_path: Path) -> Non
     evidence["human_acceptance"] = "Accepted"
     evidence_json = json.dumps(evidence)
     request = AdrReviewRequest(
-        task_id="INFRA-108",
+        task_id="ADR-108",
         title="Add ADR review mode",
         proposed_solution="Reuse protocol v1.3.",
         adr_markdown=markdown,
@@ -157,7 +157,7 @@ def test_start_rejects_unknown_or_private_evidence_fields(tmp_path: Path) -> Non
         evidence=AdrEvidenceReference(
             schema_version="1.0",
             relative_path=(
-                "INFRA-108-adr-review/artifacts/"
+                "ADR-108-adr-review/artifacts/"
                 "round-1-request-evidence.json"
             ),
             sha256=sha256(evidence_json.encode()).hexdigest(),
@@ -235,7 +235,7 @@ def test_service_stores_changed_rebuttal_evidence_before_journal(
         "adr-review",
         AdrStartInput(
             request=AdrReviewRequest(
-                task_id="INFRA-108",
+                task_id="ADR-108",
                 title="Add ADR review mode",
                 proposed_solution="Reuse protocol v1.3.",
                 adr_markdown=original,
@@ -244,7 +244,7 @@ def test_service_stores_changed_rebuttal_evidence_before_journal(
                 evidence=AdrEvidenceReference(
                     schema_version="1.0",
                     relative_path=(
-                        "INFRA-108-adr-review/artifacts/"
+                        "ADR-108-adr-review/artifacts/"
                         "round-1-request-evidence.json"
                     ),
                     sha256=sha256(initial_evidence.encode()).hexdigest(),
@@ -288,7 +288,7 @@ def test_service_stores_changed_rebuttal_evidence_before_journal(
         revised_evidence=AdrEvidenceReference(
             schema_version="1.0",
             relative_path=(
-                "INFRA-108-adr-review/artifacts/"
+                "ADR-108-adr-review/artifacts/"
                 "round-1-rebuttal-1-evidence.json"
             ),
             sha256=sha256(revised_evidence.encode()).hexdigest(),
@@ -316,7 +316,7 @@ def test_service_stores_changed_rebuttal_evidence_before_journal(
     assert service.store.is_event_audited("review-1", "rebuttal-1") is False
 
     artifact_dir = (
-        tmp_path / "rubber_ducky" / "INFRA-108-adr-review" / "artifacts"
+        tmp_path / "rubber_ducky" / "ADR-108-adr-review" / "artifacts"
     )
     assert (artifact_dir / "round-1-rebuttal-1-evidence.json").read_text() == (
         revised_evidence
@@ -338,7 +338,7 @@ def test_concurrent_duplicate_start_recovers_same_review(tmp_path: Path) -> None
     evidence_json = make_evidence_json(markdown)
     start_input = AdrStartInput(
         request=AdrReviewRequest(
-            task_id="INFRA-108",
+            task_id="ADR-108",
             title="Add ADR review mode",
             proposed_solution="Reuse protocol v1.3.",
             adr_markdown=markdown,
@@ -347,7 +347,7 @@ def test_concurrent_duplicate_start_recovers_same_review(tmp_path: Path) -> None
             evidence=AdrEvidenceReference(
                 schema_version="1.0",
                 relative_path=(
-                    "INFRA-108-adr-review/artifacts/"
+                    "ADR-108-adr-review/artifacts/"
                     "round-1-request-evidence.json"
                 ),
                 sha256=sha256(evidence_json.encode()).hexdigest(),

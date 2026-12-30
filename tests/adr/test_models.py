@@ -20,7 +20,7 @@ from tests.adr.support import adr_markdown
 def test_adr_request_preserves_exact_markdown() -> None:
     markdown = adr_markdown(newline="\r\n", title="Keep exact bytes")
     request = AdrReviewRequest(
-        task_id="INFRA-108",
+        task_id="ADR-108",
         title="Add ADR review mode",
         proposed_solution="Reuse protocol v1.3.",
         adr_markdown=markdown,
@@ -28,7 +28,7 @@ def test_adr_request_preserves_exact_markdown() -> None:
         repository_revision="abc123",
         evidence=AdrEvidenceReference(
             schema_version="1.0",
-            relative_path="INFRA-108-adr/artifacts/round-1-request-evidence.json",
+            relative_path="ADR-108-adr/artifacts/round-1-request-evidence.json",
             sha256="0" * 64,
         ),
     )
@@ -48,7 +48,7 @@ def test_adr_request_preserves_unicode_and_final_newline(
     markdown: str,
 ) -> None:
     request = AdrReviewRequest(
-        task_id="INFRA-108",
+        task_id="ADR-108",
         title="Preserve exact bytes",
         proposed_solution="Do not normalize Markdown.",
         adr_markdown=markdown,
@@ -89,7 +89,7 @@ def test_adr_request_requires_exact_template_sections() -> None:
 
     with pytest.raises(ValidationError, match="missing ADR"):
         AdrReviewRequest(
-            task_id="INFRA-108",
+            task_id="ADR-108",
             title="Add ADR review mode",
             proposed_solution="Reuse protocol v1.3.",
             adr_markdown=markdown,
@@ -120,7 +120,7 @@ def test_adr_request_rejects_multiple_status_lines() -> None:
 
     with pytest.raises(ValidationError, match="exactly one Proposed"):
         AdrReviewRequest(
-            task_id="INFRA-108",
+            task_id="ADR-108",
             title="Add ADR review mode",
             proposed_solution="Reuse protocol v1.3.",
             adr_markdown=markdown,

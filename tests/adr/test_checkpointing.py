@@ -14,7 +14,7 @@ from tests.adr.support import adr_markdown
 def test_adr_state_round_trips_through_checkpoint_serializer() -> None:
     markdown = adr_markdown()
     request = AdrReviewRequest(
-        task_id="INFRA-108",
+        task_id="ADR-108",
         title="Add ADR review mode",
         proposed_solution="Reuse the shared core.",
         adr_markdown=markdown,
@@ -22,7 +22,7 @@ def test_adr_state_round_trips_through_checkpoint_serializer() -> None:
         repository_revision="abc123",
         evidence=AdrEvidenceReference(
             schema_version="1.0",
-            relative_path="INFRA-108-adr/artifacts/round-1-request-evidence.json",
+            relative_path="ADR-108-adr/artifacts/round-1-request-evidence.json",
             sha256="0" * 64,
         ),
     )

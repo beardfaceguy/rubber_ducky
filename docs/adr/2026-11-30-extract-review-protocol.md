@@ -1,22 +1,22 @@
-# Give the company application and dbunk one protocol implementation
+# Give the application and dbunk one protocol implementation
 
 Status: Accepted
 Date: 2026-11-30
 Deciders: Patrick Clawson
 Consulted: None recorded.
 Informed: None recorded.
-Spec: https://linear.app/meetalix/issue/INFRA-244
+Spec: Not public.
 Supersedes: None.
 Superseded by: None.
 
 ## Context
 
-Patrick selected the dispute-response contract at `f070f1278df11564f9dff42af4d6719a25bafbec`. All implementation belongs in `meetalix/rubber_ducky`.
+Patrick selected the dispute-response contract at `f070f1278df11564f9dff42af4d6719a25bafbec`. All implementation belongs in the application repository.
 The [accepted dbunk ADR](https://github.com/beardfaceguy/dbunk/blob/1f998184c635ee9d11a0b8ac7bd88e7b43d234c7/docs/adr/2026-10-26-share-negotiation-through-extracted-protocol-package.md) establishes the consumer boundary. Its original pin checks describe the October contract, not Patrick's selected baseline.
-At company commit `3b72b16df1022575e2a2dd820f0b7325b5fd81f5`, the models and protocol document match the selected reference exactly.
+At application commit `3b72b16df1022575e2a2dd820f0b7325b5fd81f5`, the models and protocol document match the selected reference exactly.
 The document SHA-256 is `45dc7774e5dc3e75a0cb2e9e87f34ebc21f0f25a9710cd19c922510e37a91169`.
-The lifecycle differs: the company code names the concern-count calculation so its reviewer prompt and validator can share it.
-Which code should consumers share without changing either the selected protocol or the company reviewer?
+The lifecycle differs: the application code names the concern-count calculation so its reviewer prompt and validator can share it.
+Which code should consumers share without changing either the selected protocol or the application reviewer?
 
 ## Decision drivers
 
@@ -30,14 +30,14 @@ We will move only the message models and deterministic lifecycle into `rubber_du
 The package will depend directly only on Pydantic and include the MIT license. It will not import the application.
 Keep all existing validators, `extra="forbid"`, request and rebuttal subclass bindings, and typed dispute replies. Keep the same legal transitions and replay errors.
 Retain `next_concern_number` as the sole pre-existing, non-import lifecycle difference from `f070f12`.
-For `B` and `S`, both implementations count all previously raised concerns of that kind, then add one. The company adapter uses that same function.
-Against company `3b72b16`, allow only import-path changes in the two moved modules.
+For `B` and `S`, both implementations count all previously raised concerns of that kind, then add one. The application adapter uses that same function.
+Against application `3b72b16`, allow only import-path changes in the two moved modules.
 The application owns mode bindings, prompts, adapters, CLI, MCP, persistence and orchestration. It imports the new package directly. No old-module re-exports.
 No dbunk verification, projection code or extension fields enter this package. The dbunk agent owns its separate compatibility and pin decision.
 
 ## Alternatives
 
-- Move the personal reference verbatim. This removes the helper that the company reviewer calls. Restoring its logic in the adapter creates two calculations.
+- Move the personal reference verbatim. This removes the helper that the application reviewer calls. Restoring its logic in the adapter creates two calculations.
 - Use the October sources. This drops typed dispute replies and conflicts with Patrick's decision.
 - Depend on the application or copy the rules. The first adds unnecessary dependencies. The second permits consumers to disagree about valid histories.
 
