@@ -312,8 +312,7 @@ class AdrReviewService(ReviewService):
                 schema_version=str(evidence["schema_version"]),
             )
             self.store.mark_event_audited(thread_id, event_id)
-        updated_history = self.store.load_history(thread_id)
-        self._reconcile_graph(thread_id, updated_history, append_result.state)
+        self._update_graph(thread_id)
         return append_result.state
 
     @staticmethod

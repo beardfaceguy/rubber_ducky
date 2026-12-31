@@ -80,7 +80,9 @@ def test_nested_values_are_scrubbed_and_counted() -> None:
     ["a_", "token_", "KEY", "a.", "a@a.", "://a", "://a:", "Ab1+/", "sk-", "eyJa."]
     + ["-eyJaaaaaaaa", "-sk-aaaa", "password: ", "a: b=", "cookie: a", "\\n", "+\n"]
     + ["-----BEGIN PRIVATE KEY-----\n+", "aB3d" * 16 + "\n", "aB3d" * 15 + "\n!"]
-    + ["-----BEGIN PRIVATE KEY----- ", "/home/", "bearer ", "password='"],
+    + ["-----BEGIN PRIVATE KEY----- ", "/home/", "bearer ", "password='"]
+    + ["-secret", "TOKEN-", "my-token-", ".password", "_secret-", "cookie: a="]
+    + ["curl \\\n", ";password=", "--token '", "authorization: basic "],
 )
 def test_long_repetitive_text_is_scrubbed_quickly(piece: str) -> None:
     started = time.process_time()
@@ -405,3 +407,75 @@ def test_a_private_key_in_quoted_lines_goes_whole(line: str, last: str) -> None:
     assert count == 1
     assert "aB3" not in scrubbed and "PRIVATE KEY-----" not in scrubbed
     assert scrubbed.startswith("before()\n") and scrubbed.endswith("\nafter()")
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        (
+            "Cookie: theme=dark; session=abcdef123456",
+            "theme=dark; session=abcdef123456",
+        ),
+        ("Server=db;User Id=sa;Password=P@$$w0rd;", "P@$$w0rd"),
+        ("Server=db;User Id=sa;Password=Pa(ss)w0rd1;", "Pa(ss)w0rd1"),
+        ("Server=db;User Id=sa;Pwd=a{b}c[d]", "a{b}c[d]"),
+        ("curl \\\n  -u user:hunter2222 https://x.example", "hunter2222"),
+        ("+curl -s \\\n+  --user user:letmeinnow \\\n+  https://x", "letmeinnow"),
+        ('tool --password "letmeinnow"', "letmeinnow"),
+        ("tool --password 'let me in now'", "let me in now"),
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("Authorization: Bearer abcdefghijklmnop", "abcdefghijklmnop"),
+        ('"Authorization": "Bearer abcdefghijklmnop"', "abcdefghijklmnop"),
+        ("DB_PASS=hunter2222", "hunter2222"),
+        ("  DB_PASS: hunter2222", "hunter2222"),
+        ("MYSQL_PWD=hunter2222", "hunter2222"),
+        ('pwd = "hunter2222"', "hunter2222"),
+        ("pass = 'hunter2222'", "hunter2222"),
+        ('smtp_pass: "hunter2222"', "hunter2222"),
+        ('settings.CACHE_KEY = "x"; app.CACHE_KEY=abcd1234efgh', "abcd1234efgh"),
+        (r'x\n-password = "hunter2222"', "hunter2222"),
+        (fake("gsk", "_", MIXED), fake("gsk", "_", MIXED)),
+        (fake("xai", "-", MIXED), fake("xai", "-", MIXED)),
+        (fake("whsec", "_", MIXED), fake("whsec", "_", MIXED)),
+        (fake("pypi", "-", MIXED), fake("pypi", "-", MIXED)),
+        (fake("ya29", ".", MIXED), fake("ya29", ".", MIXED)),
+        (fake("dop_v1", "_", MIXED), fake("dop_v1", "_", MIXED)),
+        (fake("SG", ".", MIXED, ".", MIXED), fake("SG", ".", MIXED, ".", MIXED)),
+    ],
+)
+def test_forms_that_the_readme_promises_go(text: str, secret: str) -> None:
+    expected = text.replace(secret, "[secret]")
+
+    assert scrub(text) == (expected, 1)
+    assert scrub(expected) == (expected, 0)
+
+
+@pytest.mark.parametrize("after", ["", " x", '"', ",", "/x", "\n"])
+def test_a_home_folder_with_a_dot_in_its_name_is_scrubbed(after: str) -> None:
+    assert scrub(f"/home/john.doe{after}") == (f"/home/[user]{after}", 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PWD=/srv/project1",
+        'bypass = "hunter2222"',
+        "BYPASS=hunter2222",
+        'pass_through = "hunter2222"',
+        "PASS: 12 tests in 34s",
+        "    pass  # 12345678",
+        "a();password=getPassword1();b()",
+        "Server=db;Password={password1};",
+        "Server=db;Password=${DB_PASSWORD1};",
+        "Server=db;Password=$DB_PASSWORD1;",
+        'tool --password "$DB_PASSWORD1"',
+        "Authorization: Bearer <your-token>",
+        "Authorization: Bearer ${TOKEN1}",
+        "authorization: string",
+        "Cookie: a=b; c=d",
+        "/home/index.html",
+        'PASSWORD = "HUNTER_TWO"',
+    ],
+)
+def test_text_like_those_forms_stays_as_it_is(text: str) -> None:
+    assert scrub(text) == (text, 0)

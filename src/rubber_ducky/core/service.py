@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from functools import cached_property
@@ -26,6 +27,9 @@ from rubber_ducky.core.persistence import (
 from rubber_ducky.core.reviewer_config import ReviewerModelConfig, ReviewerModelFactory
 from rubber_ducky.core.usage import ReviewUsage, UsageRecorder
 from rubber_ducky.core.workflow import build_review_graph, record_human_decision
+
+
+_GRAPH_ATTEMPTS = 5
 
 
 @dataclass(frozen=True)
@@ -113,13 +117,26 @@ class ReviewService:
     def status(self, thread_id: str) -> ReviewState:
         """Return canonical state, writing repairs to a lagging checkpoint."""
 
-        history = self.store.load_history(thread_id)
-        canonical = replay_review(
-            history.request,
-            tuple(stored.event for stored in history.events),
-            state_cls=self.state_model,
-        )
-        self._reconcile_graph(thread_id, history, canonical)
+        return self._update_graph(thread_id)
+
+    def _update_graph(self, thread_id: str) -> ReviewState:
+        """Bring the checkpoint up to the journal, and return the journal's state."""
+
+        for attempt in range(1, _GRAPH_ATTEMPTS + 1):
+            history = self.store.load_history(thread_id)
+            canonical = replay_review(
+                history.request,
+                tuple(stored.event for stored in history.events),
+                state_cls=self.state_model,
+            )
+            try:
+                self._reconcile_graph(thread_id, history, canonical)
+                break
+            except PersistenceConflict:
+                # Another process may have added an event after the journal was read.
+                if attempt == _GRAPH_ATTEMPTS:
+                    raise
+                time.sleep(0.02 * attempt)
         return canonical
 
     def submit(
@@ -164,7 +181,7 @@ class ReviewService:
             except ArtifactConflict as error:
                 raise PersistenceConflict(str(error)) from error
             self.store.mark_event_audited(thread_id, event_id)
-        self._reconcile_graph(thread_id, history, result.state)
+        self._update_graph(thread_id)
         return result.state
 
     def generate_review(

@@ -5,6 +5,8 @@ import pytest
 
 from rubber_ducky.core.audit import ArtifactConflict, ArtifactEvidence, AuditLog
 from rubber_ducky.code.models import Rebuttal, ReviewRequest
+from rubber_ducky.code.service import CodeReviewService
+from rubber_ducky_protocol.lifecycle import ReviewStatus
 from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
     Concern,
@@ -392,3 +394,53 @@ def test_append_prepared_projects_preexisting_artifact(tmp_path: Path) -> None:
     assert 'artifact path="AR-3-audit-logging/artifacts/prepared.diff"' in (
         audit.log_path.read_text()
     )
+
+
+HEADER = "# Agent Review Log\n**Protocol:** review-protocol.md v1.3\n"
+OWNED_HEADER = f'{HEADER}<!-- review thread_id="review-1" -->\n'
+
+
+@pytest.mark.parametrize("log", [None, "", HEADER[:20], OWNED_HEADER])
+@pytest.mark.parametrize("folder", [False, True])
+@pytest.mark.parametrize("artifact", [None, "", "+", "+x = 1"])
+def test_a_review_starts_despite_files_that_a_crash_left(
+    tmp_path: Path, log: str | None, folder: bool, artifact: str | None
+) -> None:
+    root = tmp_path / "rubber_ducky"
+    root.mkdir()
+    if log is not None:
+        (root / "T1-slug.md").write_text(log)
+    if folder:
+        (root / "T1-slug" / "artifacts").mkdir(parents=True)
+        if artifact is not None:
+            path = root / "T1-slug" / "artifacts" / "round-1-review-request.diff"
+            path.write_text(artifact)
+    request = ReviewRequest(
+        task_id="T1", title="T", proposed_solution="S", relevant_diff="+x = 1"
+    )
+
+    state = CodeReviewService(tmp_path).start("review-1", "slug", request)
+
+    assert state.status is ReviewStatus.AWAITING_REVIEW_RESPONSE
+    text = (root / "T1-slug.md").read_text()
+    assert text.startswith(OWNED_HEADER)
+    assert text.count("## Review Request") == 1
+    artifacts = root / "T1-slug" / "artifacts"
+    assert [path.name for path in artifacts.iterdir()] == ["round-1-review-request.diff"]
+    assert (artifacts / "round-1-review-request.diff").read_text() == "+x = 1"
+
+
+def test_files_are_written_whole_without_hard_links(tmp_path: Path, monkeypatch) -> None:
+    def refuse(*_args, **_kwargs):
+        raise PermissionError("no hard links here")
+
+    monkeypatch.setattr("os.link", refuse)
+    audit = AuditLog.create(tmp_path, "T1", "slug", thread_id="review-1")
+    evidence = audit.store_artifact("a.txt", b"content")
+
+    assert audit.verify_artifact(evidence)
+    assert audit.store_artifact("a.txt", b"content") == evidence
+    with pytest.raises(ArtifactConflict):
+        audit.store_artifact("a.txt", b"other")
+    with pytest.raises(FileExistsError):
+        AuditLog.create(tmp_path, "T1", "slug", thread_id="review-1")

@@ -264,3 +264,26 @@ def test_a_decision_made_while_waiting_for_the_corpus_is_kept(
 
     (entry,) = entries(corpus)
     assert entry["labels"]["final_status"] == "resolved"
+
+
+def test_scrubbing_does_not_hold_the_lock(tmp_path, corpus, monkeypatch) -> None:
+    service = escalated(tmp_path)
+
+    def scrub_while_another_project_writes(value):
+        with locked(corpus):
+            return value, 0
+
+    corpus.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(
+        "rubber_ducky.dataset.entry.scrub", scrub_while_another_project_writes
+    )
+    capture(service)
+
+    assert len(entries(corpus)) == 1
+
+
+def test_looking_at_a_finished_review_does_not_collect_it(tmp_path, corpus) -> None:
+    escalated(tmp_path)
+
+    assert code_main(["--workspace", str(tmp_path), "status", "thread"]) == 0
+    assert entries(corpus) == []

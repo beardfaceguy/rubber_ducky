@@ -543,3 +543,26 @@ def test_a_crash_while_saving_a_checkpoint_can_be_continued(
 
     state = recovered.submit("review-1", "event-2", withdrawal)
     assert state.status is ReviewStatus.WITHDRAWN
+
+
+def test_status_reads_again_when_another_process_was_faster(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = CodeReviewService(tmp_path)
+    service.start("review-1", "slug", make_request())
+    approval = ReviewResponse(round=1, position="AGREE", verdict="APPROVE")
+    store = type(service.store)
+    load = store.load_history
+    raced = False
+
+    def load_then_lose_the_race(self, thread_id: str):
+        nonlocal raced
+        history = load(self, thread_id)
+        if not raced:
+            raced = True
+            CodeReviewService(tmp_path).submit("review-1", "event-1", approval)
+        return history
+
+    monkeypatch.setattr(store, "load_history", load_then_lose_the_race)
+
+    assert service.status("review-1").status is ReviewStatus.APPROVED

@@ -184,6 +184,15 @@ rubber-ducky-code --workspace /path/to/project resolve THREAD EVENT --input deci
 
 `outcome` is `sided_with_reviewer`, `sided_with_worker` or `other`.
 
+`respond-closure` takes one finding for each concern that is still open:
+
+```json
+{
+  "findings": [{"concern_id": "B1", "resolved": true, "reason": "The guard is there."}],
+  "verdict": "APPROVE"
+}
+```
+
 Use a fresh event ID for each `rubber-ducky-code review` command, such as `response-1`.
 The code CLI reserves `request` for the initial request in each thread. This is a `review` command check, not a store-wide ban.
 If the thread already contains the ID when the command checks it, the command exits with code 2 before calling the reviewer.
@@ -593,9 +602,12 @@ reviews and the test reviews of `rubber-ducky-measure` are not collected.
 `scrub` on, these are replaced before an entry is written:
 
 - private keys, and keys that start the way a known provider's keys do;
-- passwords in URLs, connection strings and `curl -u`, and login headers and cookies;
-- values given to a name like `password`, `token`, `secret` or `api_key`: in code, JSON,
-  YAML, `.env` files and command-line flags;
+- passwords in URLs, connection strings and `curl -u`, `Authorization` headers and
+  `Cookie` headers;
+- values given to a name with `password`, `passwd`, `pass`, `pwd`, `passphrase`,
+  `secret`, `token`, `credential`, or a word such as `api`, `access`, `private`,
+  `signing` or `encryption` before `key`: `name = "value"` in code, `"name": "value"`
+  in JSON, `name: value` in YAML, `NAME=value` in `.env` files, and `--name value`;
 - email addresses, and the account name in a home folder.
 
 This can't find everything. It leaves these in:
@@ -603,8 +615,10 @@ This can't find everything. It leaves these in:
 - names of people, projects and accounts;
 - secrets that nothing marks as one, for example in a sentence;
 - short values: under 6 characters, or under 8 without quotes in YAML and code;
-- values without quotes that look like a word, a number or the name of a variable, such
-  as `password: letters`, `password: 12345678` or `password: my_pass_123`.
+- values that look like something else: a variable (`"DB_PASSWORD"`, `$password`), a
+  file path, or a placeholder in brackets;
+- values without quotes that look like a word, a number or a name, such as
+  `password: letters`, `password: 12345678` or `password: my_pass_123`.
 
 Sometimes harmless text is replaced too.
 `payload: hash` leaves out the code itself, but not what the messages say about it.

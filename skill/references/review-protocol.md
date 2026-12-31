@@ -10,7 +10,7 @@ This protocol is domain-agnostic: it governs roles, rounds, ID allocation,
 verdicts, consensus, and escalation. The **reviewed artifact** — a code diff, a
 plan document, etc. — and its exact section headings are defined by the review
 domain's own skill (`rubber_ducky_code`, `rubber_ducky_plan`). Everything else
-below is identical across domains.
+below is identical across domains, except where it says so.
 
 **Changelog:**
 
@@ -254,6 +254,8 @@ party issues ESCALATE), the worker appends to the log:
 ### Human decision
 Once the operator has decided, the worker may record it. This ends the review as
 resolved. Only the operator decides; an agent never fills this in on its own.
+Code and plan reviews have this step. ADR reviews end with the escalation: the
+decision is recorded in the ADR's status.
 
 ```markdown
 ## Human Decision

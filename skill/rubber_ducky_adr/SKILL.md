@@ -13,7 +13,8 @@ Read the complete [Review Protocol](../references/review-protocol.md) first.
 
 - The author and reviewer are separate contexts.
 - A separate read-only reviewer independently opens material anchors and
-  returns a protocol `ReviewResponse` to the author/caller.
+  returns a protocol `ReviewResponse` to the author/caller, or a
+  `ClosureResponse` if the author requested CLOSURE-CHECK.
 - The reviewer never invokes rubber_ducky tools. The author/caller records the
   returned response.
 - Protocol `APPROVE` is automated consensus only. Human acceptance remains an

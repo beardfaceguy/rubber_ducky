@@ -15,7 +15,10 @@ _Replacement = str | Callable[[re.Match[str]], str]
 
 # Where a word starts; in escaped text the "n" of "\n" is not part of the word.
 _START = r"(?:(?<=\\[nrt])|(?<![\\A-Za-z0-9_]))"
-# The same, but a "-" before it counts only as the mark of a removed diff line.
+# Where a name like "config.db-password" starts: not again after each "." or "-",
+# because searching from each of them is slow.
+_NAME_START = rf"(?:(?<=\\[nrt][+-])|(?<![A-Za-z0-9_][.-]){_START})"
+# Like _START, but a "-" before it counts only as the mark of a removed diff line.
 _KEY_START = r"(?:(?<=\\[nrt])|(?<=\n-)|(?<=\\n-)|(?<=^-)|(?<![\\A-Za-z0-9_-]))"
 
 # Names that say where something is or how much of it there is hold no secret.
@@ -23,7 +26,7 @@ _NOT_A_SECRET = "".join(
     f"(?<!{ending})"
     for ending in (
         *("path", "file", "dir", "url", "uri", "endpoint", "method", "type"),
-        *("limit", "count", "length", "size", "ratio", "budget"),
+        *("limit", "count", "length", "size", "ratio", "rate", "budget"),
     )
 )
 # "max_tokens: 4096" is an amount.
@@ -37,15 +40,16 @@ _KEY_KINDS = (
 )
 # clientSecret, DB_PASSWORD, x-api-key, API_KEY2, token, _password
 _SECRET_NAME = (
-    r"_{0,3}(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,60}?(?:[_.-]|(?-i:(?<=[a-z0-9])(?=[A-Z]))))?"
+    r"_{0,3}(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,100}?(?:[_.-]|(?-i:(?<=[a-z0-9])(?=[A-Z]))))?"
     rf"(?:{_KEY_KINDS}[_-]?keys?|secrets?|passwords?|passwd|passphrases?"
-    rf"|token{_NOT_AN_AMOUNT}|credentials?)\d{{0,3}}(?:[_-][A-Za-z0-9_-]{{0,60}})?"
+    rf"|token{_NOT_AN_AMOUNT}|credentials?|(?:pass|pwd)(?![A-Za-z_-]))\d{{0,3}}(?:[_-][A-Za-z0-9_-]{{0,60}})?"
     + _NOT_A_SECRET
 )
 # Environment variables: DB_PASSWORD, PGPASSWORD, API_KEY2
 _ENV_NAME = (
     r"[A-Z0-9_]{0,60}(?:SECRETS?|PASSWORDS?|PASSWD|PASSPHRASES?|CREDENTIALS?"
     rf"|TOKEN{_NOT_AN_AMOUNT.replace('s', 'S', 1).replace(')s?', ')S?')}"
+    r"|(?<![A-Z0-9])PASS(?![A-Z_])|(?<=_)PWD(?![A-Z_])"
     rf"|{_KEY_KINDS.upper()}_?KEYS?)\d{{0,3}}(?:_[A-Z0-9_]{{0,60}})?"
 ) + _NOT_A_SECRET.upper()
 # SSH_KEY and KEY, which are often not secret: PRIMARY_KEY, SORT_KEY
@@ -83,11 +87,24 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     (
         re.compile(
             r"(?i)\b((?:set-)?cookie[\"']?\s{0,5}:\s{0,5}[\"']?)"
-            rf"(?!{_TYPE}=)[\w.-]{{1,60}}=[^\s\"'\\,;(){{}}<>\[\]]{{6,4000}}+"
+            # One of the values has to be long enough for a secret.
+            rf"(?!{_TYPE}=)(?=[^\n\"'\\(){{}}<>\[\]]{{0,1000}}"
+            r"=[^\s\"'\\,;(){}<>\[\]]{6})"
+            r"[\w.-]{1,60}=[^\s\"'\\,;(){}<>\[\]]{0,4000}+"
             r"(?:;\s?[\w.-]{1,60}+(?:=[^\s\"'\\,;(){}<>\[\]]{0,4000}+)?){0,50}+"
         ),
         r"\1[secret]",
     ),
+    # Authorization: Bearer ...
+    (
+        re.compile(
+            r"(?i)\b(authorization[\"']?\s{0,5}[:=]\s{0,5}[\"']?"
+            rf"(?:basic|bearer|token|apikey)\s{{1,5}})(?!{_VARIABLE}{_VALUE_END})"
+            r"[A-Za-z0-9._~+/=-]{8,}+"
+        ),
+        r"\1[secret]",
+    ),
+    # The same with another scheme or without the header's name: it needs a digit.
     (
         re.compile(
             r"(?i)\b(authorization[\"']?\s{0,5}[:=]\s{0,5}[\"']?(?:[a-z]{1,20}\s{1,5})?"
@@ -104,6 +121,9 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             r"|gh[opusr]_[A-Za-z0-9]{20,}+|github_pat_[A-Za-z0-9_]{20,}+"
             r"|glpat-[A-Za-z0-9_-]{16,}+|(?:hf|npm)_[A-Za-z0-9]{20,}+"
             r"|xox[a-z]-[A-Za-z0-9-]{10,}+|AIza[A-Za-z0-9_-]{30,}+"
+            r"|(?:gsk_|xai-|whsec_|dop_v1_)[A-Za-z0-9+/=]{20,}+|xapp-[A-Za-z0-9-]{10,}+"
+            r"|pypi-(?=[A-Za-z0-9_-]{0,200}[0-9])[A-Za-z0-9_-]{20,}+"
+            r"|ya29\.[A-Za-z0-9_-]{20,}+|SG\.[A-Za-z0-9_-]{16,}+\.[A-Za-z0-9_-]{16,}+"
             r"|(?:AKIA|ASIA)[A-Z0-9]{16}\b"
             r"|eyJ[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]*+)"
         ),
@@ -112,7 +132,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # --password hunter2222, --api-key=...
     (
         re.compile(
-            rf"(?i)((?<![\w-])--{_SECRET_NAME}(?:=|[ \t]{{1,5}})(\\?[\"']|))"
+            rf"(?i)((?<![\w-])--{_SECRET_NAME}(?:=|[ \t]{{1,5}}))"
             rf"(?!{_VARIABLE}{_VALUE_END}|[\d_.]{{1,80}}{_VALUE_END}"
             r"|[a-z][a-z0-9+.-]{0,20}://)"
             r"(?=[^\s\"'`\\]{0,200}\d)[^\s\"'`\\$<\[{(-][^\s\"'`\\]{5,500}+"
@@ -122,7 +142,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # curl -u user:password
     (
         re.compile(
-            r"(\bcurl\b[^\n]{0,200}?\s(?:-u|--user)[ =]{0,3}[\"']?[^\s:\"'$]{1,60}:)"
+            r"(\bcurl\b(?:[^\\\n]|\\\n|\\){0,300}?\s(?:-u|--user)[ =]{0,3}[\"']?"
+            r"[^\s:\"'$]{1,60}:)"
             r"[^\s\"'`\\$\[][^\s\"'`\\]{3,200}+"
         ),
         r"\1[secret]",
@@ -135,6 +156,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             rf"(?:(?i:{_SECRET_NAME})|{_ENV_NAME})(?::[ \t]{{1,5}}|=))"
             rf"(?![$\[{{(<|>&]|[\d_.]{{1,80}}{_VALUE_END}|{_VARIABLE}{_VALUE_END}"
             r"|(?i:[a-z][a-z0-9+.-]{0,20}://)|~|\.{1,2}/"
+            rf"|(?:/[\w.-]{{1,60}}){{2,9}}{_VALUE_END}"
             r"|[\w.?!]{0,80}[(\[]|[\w.?!]{1,80}(?:[,;]|\\n|\s|$))"
             r"(?=[^\s\"'`\\]{0,200}[\d$@%^*])"
             r"[^\s\"'`\\]{8,500}+(?=[ \t]{0,5}(?:$|\r|\\n|\\r)|[ \t]{1,5}#)"
@@ -155,17 +177,18 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # as `token = read_token()` stays readable.
     (
         re.compile(
-            rf"(?i)((?:{_START}{_SECRET_NAME}(?:\\?[\"'])?\]?"
+            rf"(?i)((?:{_NAME_START}{_SECRET_NAME}(?:\\?[\"'])?\]?"
             r"(?:\s{0,5}:\s{0,5}[a-z_][\w.|\[\] ]{0,40}(?==))?"
             r"\s{0,20}(?:=>|:=|=|:|\|\||\?\?)\s{0,20}"
+            rf"|(?<![\w-])--{_SECRET_NAME}[ \t]{{1,5}}"
             rf"|(?:setenv|putenv|setdefault|setitem|header|getenv|get)\(\s{{0,20}}\\?[\"']"
             rf"{_SECRET_NAME}\\?[\"']\s{{0,5}},\s{{0,20}})[bfru]{{0,2}})"
             r"(\"\"\"|\'\'\'|\\?[\"']|`)"
             # Not a placeholder, "{variable}", "VARIABLE_NAME" or "' + value + '".
             rf"(?!\[|(?:\$?\{{[^{{}}\n]{{0,80}}\}}[:/_. -]?){{1,5}}\2"
             rf"|{_VARIABLE}\2|[\"']\s{{0,5}}\+"
-            # Nor a way to send cookies with a request, or a file.
-            r"|(?:include|same-origin)\2|~/"
+            # Nor "$variable", a way to send cookies with a request, or a file.
+            r"|\$[a-z_]\w{0,60}\2|(?:include|same-origin)\2|~/|(?:/[\w.-]{1,60}){2,9}\2"
             # In `...` it needs a digit, and no part that is filled in.
             r"|(?<=`)(?:[^`\d\n]{0,4000}`|[^`\n]{0,300}\$\{))"
             r"(?:(?!\2)(?:\\[^\n]|[^\\\n])){6,4000}+\2"
@@ -181,7 +204,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     (
         re.compile(
             r"(?i)([;\"'] ?(?:password|pwd|accountkey|sharedaccesskey)=)"
-            r"[^;\s\"'{}$\[\]()]{4,200}+(?=[;\"'\s]|$)"
+            r"(?![{\[<]|\$[\w{(]|[\w.]{1,80}\([^;]{0,200}\)(?:;|$))"
+            r"[^;\s\"']{4,200}+(?=[;\"'\s]|$)"
         ),
         r"\1[secret]",
     ),
@@ -199,9 +223,11 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # needs a digit, and must not look like a number, a name, a type or a place.
     (
         re.compile(
-            rf"(?i)({_START}(?:{_SECRET_NAME}|{_ANY_KEY})[\"']?\s{{0,5}}[:=][ \t]{{0,5}})"
+            rf"(?i)((?:{_NAME_START}{_SECRET_NAME}|{_START}{_ANY_KEY})[\"']?"
+            r"\s{0,5}[:=][ \t]{0,5})"
             rf"(?![\d_.]{{1,80}}{_VALUE_END}|{_VARIABLE}{_VALUE_END}"
             r"|[a-z][a-z0-9+.-]{0,20}://|~|\.{1,2}/|=|[\w.]{1,80}\s{1,3}=|[\w.]{1,80},"
+            rf"|(?:/[\w.-]{{1,60}}){{2,9}}{_VALUE_END}"
             rf"|[a-z_]\w{{0,60}}(?:\.[a-z_]\w{{0,60}}){{1,9}}{_VALUE_END}"
             rf"|(?-i:[a-z]{{1,60}}(?:_[a-z0-9]{{1,60}}){{1,9}}){_VALUE_END})"
             r"(?=[^\s\"'\\,;&#()\[\]{}<>$`]{0,200}\d)"
@@ -221,7 +247,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     (
         re.compile(
             r"((?:/home|/Users)/|[A-Za-z]:\\{1,4}Users\\{1,4})"
-            r"(?!\[|[\w-]{1,60}\.\w{1,5}(?:[\"'\s),]|$))[^\s/\\\"'`:,;)<>]{1,100}+"
+            r"(?!\[|[\w-]{1,60}\.(?:html?|php|js|ts|[jt]sx|vue|css|py|md|json|txt|svg"
+            r"|png|jpg)(?:[\"'\s),]|$))[^\s/\\\"'`:,;)<>]{1,100}+"
         ),
         r"\1[user]",
     ),
