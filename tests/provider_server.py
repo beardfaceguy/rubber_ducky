@@ -119,6 +119,7 @@ def anthropic_json_reply(
 
 def chat_completions_reply(
     usage: dict[str, Any] | None,
+    review: dict[str, Any] = APPROVAL,
 ) -> Callable[[dict[str, Any]], Reply]:
     """An OpenAI or OpenRouter chat completion."""
 
@@ -131,12 +132,12 @@ def chat_completions_reply(
                     "type": "function",
                     "function": {
                         "name": request["tools"][0]["function"]["name"],
-                        "arguments": json.dumps(APPROVAL),
+                        "arguments": json.dumps(review),
                     },
                 }
             ]
         else:
-            message["content"] = json.dumps(APPROVAL)
+            message["content"] = json.dumps(review)
         payload = {
             "id": "chatcmpl-1",
             "object": "chat.completion",
