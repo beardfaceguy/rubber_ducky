@@ -8,6 +8,7 @@ from typing import Any
 
 from rubber_ducky.core.cli import JsonArgumentParser, emit
 from rubber_ducky.core.version import add_version_option
+from rubber_ducky.measure.cases import check_cases
 from rubber_ducky.measure.report import build_report
 from rubber_ducky.measure.text import report_text
 
@@ -28,6 +29,10 @@ def _build_parser() -> JsonArgumentParser:
     )
     _add_format_option(report)
     report.set_defaults(run=_report)
+
+    check = commands.add_parser("check-cases", help="check a folder of test cases")
+    check.add_argument("--cases", type=Path, required=True)
+    check.set_defaults(run=_check_cases)
     return parser
 
 
@@ -38,6 +43,10 @@ def _add_format_option(parser: JsonArgumentParser) -> None:
 def _report(arguments: Namespace) -> None:
     report = build_report(arguments.workspace or [Path.cwd()])
     _print(arguments, report, report_text)
+
+
+def _check_cases(arguments: Namespace) -> None:
+    emit({"ok": True, **check_cases(arguments.cases)})
 
 
 def _print(
