@@ -54,6 +54,7 @@ class RebuttalRequest(StrEnum):
     RE_REVIEW = "RE-REVIEW"
     WITHDRAWN = "WITHDRAWN"
     FINAL_POSITION = "FINAL-POSITION"
+    CLOSURE_CHECK = "CLOSURE-CHECK"
 
 
 class Concern(ProtocolModel):
@@ -169,6 +170,13 @@ class RebuttalBase(ProtocolModel):
             raise ValueError("round-three rebuttals cannot request another review")
         if self.round < 3 and self.requesting is RebuttalRequest.FINAL_POSITION:
             raise ValueError("FINAL-POSITION is valid only in round three")
+        if self.requesting is RebuttalRequest.CLOSURE_CHECK:
+            if self.round < 3:
+                raise ValueError("CLOSURE-CHECK is valid only in round three")
+            if not self.accepts_any_concern():
+                raise ValueError(
+                    "CLOSURE-CHECK needs an ACCEPTed concern whose fix can be checked"
+                )
         return self
 
 
@@ -247,6 +255,39 @@ class ReviewResponse(ProtocolModel):
             and not self.blocking_concerns
         ):
             raise ValueError("round-one REVISE responses require a blocking concern")
+        return self
+
+
+class ClosureFinding(ProtocolModel):
+    """Whether the final revision resolves one concern left open by round 3."""
+
+    concern_id: Annotated[str, Field(pattern=r"^B[1-9][0-9]*$")]
+    reason: NonEmptyText
+    resolved: bool
+
+
+class ClosureResponse(ProtocolModel):
+    """The reviewer's check of the fixes made after the last review round.
+
+    It is not a fourth round: it answers the concerns that are still open and
+    has no place for new ones.
+    """
+
+    findings: tuple[ClosureFinding, ...] = Field(min_length=1)
+    verdict: Literal[Verdict.APPROVE, Verdict.ESCALATE]
+
+    @model_validator(mode="after")
+    def verdict_matches_findings(self) -> "ClosureResponse":
+        concern_ids = [finding.concern_id for finding in self.findings]
+        if len(concern_ids) != len(set(concern_ids)):
+            raise ValueError("each open concern may be answered only once")
+        if not _numbers_are_increasing(concern_ids):
+            raise ValueError("concern IDs must be in monotonically increasing order")
+        all_resolved = all(finding.resolved for finding in self.findings)
+        if self.verdict is Verdict.APPROVE and not all_resolved:
+            raise ValueError("APPROVE requires every open concern to be resolved")
+        if self.verdict is Verdict.ESCALATE and all_resolved:
+            raise ValueError("ESCALATE requires a concern that is not resolved")
         return self
 
 

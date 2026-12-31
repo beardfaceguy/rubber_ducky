@@ -1490,7 +1490,7 @@ dev = [
 
 [[package]]
 name = "rubber-ducky-protocol"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/rubber-ducky-protocol" }
 dependencies = [
     { name = "pydantic" },

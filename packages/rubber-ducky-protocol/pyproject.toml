@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rubber-ducky-protocol"
-version = "0.1.0"
+version = "0.2.0"
 description = "Strict review messages and deterministic negotiation rules"
 requires-python = ">=3.12"
 license = "MIT"

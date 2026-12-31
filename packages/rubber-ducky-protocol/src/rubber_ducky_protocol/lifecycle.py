@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, field_validator
 
 from rubber_ducky_protocol.models import (
+    ClosureResponse,
     Concern,
     EscalationSummary,
     RebuttalBase,
@@ -21,6 +22,7 @@ class ReviewStatus(StrEnum):
     AWAITING_REVIEW_RESPONSE = "awaiting_review_response"
     AWAITING_REBUTTAL = "awaiting_rebuttal"
     AWAITING_FINAL_POSITION = "awaiting_final_position"
+    AWAITING_CLOSURE_RESPONSE = "awaiting_closure_response"
     AWAITING_ESCALATION_SUMMARY = "awaiting_escalation_summary"
     APPROVED = "approved"
     WITHDRAWN = "withdrawn"
@@ -31,6 +33,7 @@ _EXPECTED_EVENT_TYPES = {
     ReviewStatus.AWAITING_REVIEW_RESPONSE: "review_response",
     ReviewStatus.AWAITING_REBUTTAL: "rebuttal",
     ReviewStatus.AWAITING_FINAL_POSITION: "rebuttal",
+    ReviewStatus.AWAITING_CLOSURE_RESPONSE: "closure_response",
     ReviewStatus.AWAITING_ESCALATION_SUMMARY: "escalation_summary",
 }
 
@@ -62,6 +65,7 @@ class ReviewState(BaseModel):
     rebuttals: tuple[SerializeAsAny[RebuttalBase], ...] = Field(default_factory=tuple)
     open_blocking_concerns: tuple[Concern, ...] = Field(default_factory=tuple)
     suggestions: tuple[Concern, ...] = Field(default_factory=tuple)
+    closure_response: ClosureResponse | None = None
     escalation_summary: EscalationSummary | None = None
 
     @field_validator("request", mode="before")
@@ -86,7 +90,7 @@ class InvalidTransition(ValueError):
     """Raised when a message cannot follow the current review state."""
 
 
-ReviewEvent = ReviewResponse | RebuttalBase | EscalationSummary
+ReviewEvent = ReviewResponse | RebuttalBase | ClosureResponse | EscalationSummary
 
 
 def next_concern_number(state: ReviewState, prefix: str) -> int:
@@ -285,11 +289,15 @@ def apply_rebuttal(state: ReviewState, rebuttal: RebuttalBase) -> ReviewState:
     if rebuttal.requesting is RebuttalRequest.WITHDRAWN:
         next_status = ReviewStatus.WITHDRAWN
     elif state.status is ReviewStatus.AWAITING_FINAL_POSITION:
-        if rebuttal.requesting is not RebuttalRequest.FINAL_POSITION:
+        if rebuttal.requesting is RebuttalRequest.CLOSURE_CHECK:
+            next_status = ReviewStatus.AWAITING_CLOSURE_RESPONSE
+        elif rebuttal.requesting is RebuttalRequest.FINAL_POSITION:
+            next_status = ReviewStatus.AWAITING_ESCALATION_SUMMARY
+        else:
             raise InvalidTransition(
-                "round three accepts only a final position or withdrawal"
+                "round three accepts only a closure check, a final position or "
+                "withdrawal"
             )
-        next_status = ReviewStatus.AWAITING_ESCALATION_SUMMARY
     else:
         if rebuttal.requesting is not RebuttalRequest.RE_REVIEW:
             raise InvalidTransition(
@@ -305,6 +313,44 @@ def apply_rebuttal(state: ReviewState, rebuttal: RebuttalBase) -> ReviewState:
     )
 
 
+def apply_closure_response(
+    state: ReviewState,
+    response: ClosureResponse,
+) -> ReviewState:
+    """Close the review, or leave what the final revision did not resolve."""
+
+    if state.status is not ReviewStatus.AWAITING_CLOSURE_RESPONSE:
+        raise InvalidTransition(
+            f"cannot check closure while status is {state.status.value}"
+        )
+    open_ids = tuple(concern.id for concern in state.open_blocking_concerns)
+    answered_ids = tuple(finding.concern_id for finding in response.findings)
+    if answered_ids != open_ids:
+        raise InvalidTransition(
+            "closure response must answer every open blocking concern and no "
+            f"other: expected {open_ids}, got {answered_ids}"
+        )
+
+    resolved_ids = {
+        finding.concern_id for finding in response.findings if finding.resolved
+    }
+    return state.model_copy(
+        update={
+            "status": (
+                ReviewStatus.APPROVED
+                if response.verdict is Verdict.APPROVE
+                else ReviewStatus.AWAITING_ESCALATION_SUMMARY
+            ),
+            "open_blocking_concerns": tuple(
+                concern
+                for concern in state.open_blocking_concerns
+                if concern.id not in resolved_ids
+            ),
+            "closure_response": response,
+        }
+    )
+
+
 def finalize_escalation(
     state: ReviewState,
     summary: EscalationSummary,
@@ -313,6 +359,7 @@ def finalize_escalation(
 
     allowed_statuses = {
         ReviewStatus.AWAITING_FINAL_POSITION,
+        ReviewStatus.AWAITING_CLOSURE_RESPONSE,
         ReviewStatus.AWAITING_ESCALATION_SUMMARY,
     }
     if state.status not in allowed_statuses:
@@ -345,6 +392,8 @@ def apply_event(state: ReviewState, event: ReviewEvent) -> ReviewState:
         return apply_review_response(state, event)
     if isinstance(event, RebuttalBase):
         return apply_rebuttal(state, event)
+    if isinstance(event, ClosureResponse):
+        return apply_closure_response(state, event)
     if isinstance(event, EscalationSummary):
         return finalize_escalation(state, event)
     raise InvalidTransition(f"unsupported review event type: {type(event).__name__}")
