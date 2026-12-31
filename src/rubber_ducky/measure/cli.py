@@ -6,10 +6,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from rubber_ducky.core.cli import JsonArgumentParser, emit
+from rubber_ducky.core.cli import JsonArgumentParser, emit, parse_options
+from rubber_ducky.core.reviewer_config import ReviewerModelConfig, load_reviewer_config
 from rubber_ducky.core.version import add_version_option
-from rubber_ducky.measure.cases import check_cases
+from rubber_ducky.measure.cases import check_cases, load_cases, unchecked_cases
 from rubber_ducky.measure.report import build_report
+from rubber_ducky.measure.run import estimate, open_run, run_cases
 from rubber_ducky.measure.text import report_text
 
 
@@ -33,11 +35,36 @@ def _build_parser() -> JsonArgumentParser:
     check = commands.add_parser("check-cases", help="check a folder of test cases")
     check.add_argument("--cases", type=Path, required=True)
     check.set_defaults(run=_check_cases)
+
+    run_command = commands.add_parser(
+        "run", help="review the test cases with one model; without --yes, only estimate"
+    )
+    run_command.add_argument("--cases", type=Path, required=True)
+    run_command.add_argument("--results", type=Path, required=True)
+    for prefix in ("", "matcher-"):
+        run_command.add_argument(f"--{prefix}provider", required=True)
+        run_command.add_argument(f"--{prefix}model", required=True)
+        run_command.add_argument(f"--{prefix}api-key-env")
+        run_command.add_argument(
+            f"--{prefix}option", action="append", default=[], metavar="KEY=JSON"
+        )
+    run_command.add_argument("--repeat", type=_positive, default=3)
+    run_command.add_argument(
+        "--yes", action="store_true", help="make the calls, which cost money"
+    )
+    run_command.set_defaults(run=_run)
     return parser
 
 
 def _add_format_option(parser: JsonArgumentParser) -> None:
     parser.add_argument("--format", choices=("json", "text"), default="json")
+
+
+def _positive(text: str) -> int:
+    number = int(text)
+    if number < 1:
+        raise ValueError(text)
+    return number
 
 
 def _report(arguments: Namespace) -> None:
@@ -47,6 +74,53 @@ def _report(arguments: Namespace) -> None:
 
 def _check_cases(arguments: Namespace) -> None:
     emit({"ok": True, **check_cases(arguments.cases)})
+
+
+def _run(arguments: Namespace) -> None:
+    case_set = load_cases(arguments.cases)
+    reviewer = _model(arguments, "")
+    matcher = _model(arguments, "matcher_")
+    folder = arguments.results.resolve()
+    if not arguments.yes:
+        done = set()
+        if folder.exists() and any(folder.iterdir()):
+            store = open_run(case_set, folder, reviewer, matcher, arguments.repeat)
+            done = {(record.case_id, record.repeat) for record in store.reviews()}
+        emit(
+            {
+                "ok": True,
+                "started": False,
+                "estimate": estimate(case_set, arguments.repeat, done),
+                "unchecked_cases": unchecked_cases(case_set),
+            }
+        )
+        return
+    store = open_run(case_set, folder, reviewer, matcher, arguments.repeat)
+    run_cases(case_set, store, reviewer, matcher)
+    reviews = store.reviews()
+    failed = sum(record.error_type is not None for record in reviews)
+    emit(
+        {
+            "ok": True,
+            "started": True,
+            "results": str(folder),
+            "finished": len(reviews) - failed,
+            "failed": failed,
+            "unjudged": sum(
+                judgement.outcome == "unjudged" for judgement in store.judgements()
+            ),
+        }
+    )
+
+
+def _model(arguments: Namespace, prefix: str) -> ReviewerModelConfig:
+    values = vars(arguments)
+    return load_reviewer_config(
+        provider=values[f"{prefix}provider"],
+        model=values[f"{prefix}model"],
+        api_key_env=values[f"{prefix}api_key_env"],
+        options=parse_options(values[f"{prefix}option"]),
+    )
 
 
 def _print(
@@ -65,6 +139,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         arguments = _build_parser().parse_args(argv)
         arguments.run(arguments)
         return 0
+    except KeyboardInterrupt:
+        emit(
+            {
+                "ok": False,
+                "error": "interrupted; a test run continues with the same command",
+                "error_type": "KeyboardInterrupt",
+            },
+            stream=sys.stderr,
+        )
+        return 5
     except Exception as error:  # noqa: BLE001 - CLI boundary must emit JSON.
         emit(
             {"ok": False, "error": str(error), "error_type": type(error).__name__},
