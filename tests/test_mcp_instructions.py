@@ -30,6 +30,8 @@ def test_unified_server_explains_the_review_loop() -> None:
         "CLARIFY",
         "RE-REVIEW",
         "FINAL-POSITION",
+        "CLOSURE-CHECK",
+        "*_respond_closure",
         "WITHDRAWN",
         "three rounds",
         "expected_event",
@@ -48,7 +50,7 @@ def test_single_mode_servers_explain_their_own_mode(server, mode: str) -> None:
 
 
 def test_adr_only_instructions_do_not_offer_generate() -> None:
-    assert "call *_generate" not in server_instructions(["adr"])
+    assert "*_generate" not in server_instructions(["adr"])
 
 
 def test_unknown_mode_is_rejected() -> None:

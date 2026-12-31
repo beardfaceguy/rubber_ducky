@@ -6,12 +6,14 @@ from hashlib import sha256
 import pytest
 
 from rubber_ducky.adr.models import AdrEvidenceReference, AdrReviewRequest
+from rubber_ducky.code.models import Rebuttal
 from rubber_ducky.core.persistence import SqliteReviewStore
 from rubber_ducky.core.usage import ReviewUsage
 from rubber_ducky.measure.report import JournalNotFound, build_report
 from rubber_ducky.measure.tokens import summarize_tokens
 from rubber_ducky.plan.models import PlanDocument, PlanReviewRequest, PlanStep
 from rubber_ducky.plan.service import PlanReviewService
+from rubber_ducky_protocol.models import ClosureResponse
 from tests.adr.support import adr_markdown
 from tests.measure.journal_support import (
     journal_with_every_outcome,
@@ -244,3 +246,37 @@ def test_the_report_works_while_a_review_is_being_written(tmp_path) -> None:
 
     assert database.read_bytes() == before
     writer.close()
+
+
+def test_the_closure_check_counts_toward_outcomes_and_tokens(tmp_path) -> None:
+    service = start(tmp_path)
+    counts = metadata(input_tokens=100, output_tokens=10)
+    events = (
+        response(raises=("B1", "B2")),
+        rebuttal(B1="ACCEPT", B2="DISPUTE"),
+        response(2, verdict="REVISE"),
+        rebuttal(2, B1="ACCEPT", B2="DISPUTE"),
+        response(3, verdict="REVISE"),
+        rebuttal(3, "CLOSURE-CHECK", B1="ACCEPT", B2="DISPUTE"),
+        ClosureResponse(
+            findings=(
+                {"concern_id": "B1", "reason": "Fixed.", "resolved": True},
+                {"concern_id": "B2", "reason": "You are right.", "resolved": True},
+            ),
+            verdict="APPROVE",
+        ),
+    )
+    for number, event in enumerate(events):
+        service.submit(
+            "thread",
+            f"event-{number}",
+            event,
+            metadata=None if isinstance(event, Rebuttal) else counts,
+        )
+
+    (group,) = build_report([tmp_path])["groups"]
+
+    assert group["concerns"]["accepted"] == 1
+    assert group["concerns"]["dropped_after_dispute"] == 1
+    assert group["concerns"]["unresolved"] == 0
+    assert group["tokens"]["input_tokens"]["total"] == 400

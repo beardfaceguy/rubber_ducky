@@ -26,6 +26,7 @@ from rubber_ducky_protocol.lifecycle import (
 )
 from rubber_ducky_protocol.models import (
     UNCHANGED,
+    ClosureResponse,
     Disposition,
     EscalationSummary,
     RebuttalBase,
@@ -45,13 +46,13 @@ class StructuredOutputModel(Protocol):
 
 @dataclass(frozen=True)
 class ReviewGeneration:
-    """Validated reviewer response plus bounded retry diagnostics.
+    """Validated reviewer message plus bounded retry diagnostics.
 
     ``withdrawn_concerns`` covers every attempt, including refused ones. It keeps
     the IDs the reviewer gave, which a concern in ``response`` may have taken over.
     """
 
-    response: ReviewResponse
+    response: ReviewResponse | ClosureResponse
     attempts: int
     validation_errors: tuple[str, ...] = ()
     withdrawn_concerns: tuple[WithdrawnConcern, ...] = ()
@@ -110,6 +111,24 @@ _REVIEWER_FIELD_RULES = (
     "resolved_concern_ids does.\n"
     "- APPROVE requires that no blocking concern stays open. REVISE and "
     "ESCALATE require at least one blocking concern to stay open."
+)
+
+
+_CLOSURE_RULES = (
+    "This is the closure check, not a review round. The rounds are over; the "
+    "worker says it has fixed what you left open, and its last rebuttal holds "
+    "the revision.\n"
+    "- Decide for each open concern whether the revision resolves it. Read the "
+    "revision itself: the worker's ACCEPT is a claim, not evidence.\n"
+    "- A fix that breaks something else which must be fixed does not resolve its "
+    "concern. Say what it breaks in that concern's reason.\n"
+    "- You cannot raise new concerns here.\n\n"
+    "Structured-field rules (the answer is rejected if any is broken):\n"
+    "- findings answers every open blocking concern once, in increasing ID "
+    "order, and no other concern. reason says what you checked in the revision, "
+    "or what is still wrong.\n"
+    "- The verdict is APPROVE if every finding is resolved, and ESCALATE if any "
+    "is not. Concerns that are not resolved go to the human operator."
 )
 
 
@@ -218,6 +237,11 @@ def _reviewer_turn_briefing(state: ReviewState) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+def _closure_briefing(state: ReviewState) -> str:
+    open_ids = ", ".join(concern.id for concern in state.open_blocking_concerns)
+    return f"Turn briefing:\n- findings must answer exactly: {open_ids}.\n\n"
+
+
 def _participant_messages(
     role: str,
     state: ReviewState,
@@ -261,19 +285,26 @@ class ReviewerAdapter:
     on_rejected: RejectionHandler | None = None
     usage_recorder: UsageRecorder = field(default_factory=UsageRecorder)
 
-    def review(self, state: ReviewState) -> ReviewResponse:
+    def review(self, state: ReviewState) -> ReviewResponse | ClosureResponse:
         return self.review_with_diagnostics(state).response
 
     def review_with_diagnostics(self, state: ReviewState) -> ReviewGeneration:
-        if state.status is not ReviewStatus.AWAITING_REVIEW_RESPONSE:
+        """Generate the next numbered response, or the closure response."""
+
+        closing = state.status is ReviewStatus.AWAITING_CLOSURE_RESPONSE
+        if not closing and state.status is not ReviewStatus.AWAITING_REVIEW_RESPONSE:
             raise InvalidTransition(
                 f"reviewer cannot act while status is {state.status.value}"
             )
         if self.max_validation_attempts < 1:
             raise ValueError("max_validation_attempts must be positive")
-        response_schema: type[ReviewDraft] = (
-            RoundOneReviewDraft if not state.responses else FollowUpReviewDraft
-        )
+        response_schema: type[ReviewDraft | ClosureResponse]
+        if closing:
+            response_schema = ClosureResponse
+        elif state.responses:
+            response_schema = FollowUpReviewDraft
+        else:
+            response_schema = RoundOneReviewDraft
         diagnostics: list[str] = []
         withdrawn: list[WithdrawnConcern] = []
         for attempt in range(1, self.max_validation_attempts + 1):
@@ -282,8 +313,13 @@ class ReviewerAdapter:
                 correction = (
                     "\n\nThe previous structured response failed validation. "
                     "Regenerate the entire response and correct every error. "
-                    "New concern IDs continue the conversation-wide B and S "
-                    "sequences; follow the structured-field rules exactly. "
+                    + (
+                        ""
+                        if closing
+                        else "New concern IDs continue the conversation-wide B and S "
+                        "sequences; "
+                    )
+                    + "follow the structured-field rules exactly. "
                     f"Validation error:\n{diagnostics[-1]}"
                 )
             runnable = self.model.with_structured_output(response_schema)
@@ -291,20 +327,28 @@ class ReviewerAdapter:
                 "reviewer",
                 state,
                 correction,
-                role_rules=_REVIEWER_FIELD_RULES,
-                turn_briefing=_reviewer_turn_briefing(state),
+                role_rules=_CLOSURE_RULES if closing else _REVIEWER_FIELD_RULES,
+                turn_briefing=(
+                    _closure_briefing(state)
+                    if closing
+                    else _reviewer_turn_briefing(state)
+                ),
             )
             raw_response: object = None
             try:
                 with self.usage_recorder.model_call() as config:
                     raw_response = runnable.invoke(messages, config=config)
                 draft = response_schema.model_validate(raw_response)
-                # Before the checks, so a refused answer's withdrawals are kept.
-                withdrawn.extend(withdrawn_concerns(draft, attempt))
-                response = settle_draft(state, draft)
+                if isinstance(draft, ClosureResponse):
+                    response: ReviewResponse | ClosureResponse = draft
+                else:
+                    # Before the checks, so a refused answer's withdrawals are kept.
+                    withdrawn.extend(withdrawn_concerns(draft, attempt))
+                    response = settle_draft(state, draft)
                 # Pure dry run: the returned state is discarded.
                 apply_event(state, response)
-                _require_answers_to_open_concerns(state, response)
+                if isinstance(response, ReviewResponse):
+                    _require_answers_to_open_concerns(state, response)
             except ValidationError as error:
                 diagnostics.append(validation_diagnostic(error))
                 if attempt == self.max_validation_attempts:

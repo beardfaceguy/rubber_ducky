@@ -14,11 +14,20 @@ from html import escape
 from pathlib import Path
 
 from rubber_ducky_protocol.models import (
+    ClosureResponse,
     Concern,
     EscalationSummary,
     RebuttalBase,
     ReviewRequestBase,
     ReviewResponse,
+)
+
+AuditEvent = (
+    ReviewRequestBase
+    | ReviewResponse
+    | RebuttalBase
+    | ClosureResponse
+    | EscalationSummary
 )
 
 _TASK_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -141,6 +150,21 @@ def _render_rebuttal(rebuttal: RebuttalBase) -> str:
         f"{new_points}\n"
         "\n"
         f"**Requesting:** {rebuttal.requesting.value}\n"
+    )
+
+
+def _render_closure(response: ClosureResponse) -> str:
+    findings = "\n".join(
+        f"{finding.concern_id}: {'resolved' if finding.resolved else 'still open'}"
+        f" — {finding.reason}"
+        for finding in response.findings
+    )
+    return (
+        "## Closure Response\n"
+        "### Findings on Open Concerns\n"
+        f"{findings}\n"
+        "\n"
+        f"**Verdict:** {response.verdict.value}\n"
     )
 
 
@@ -274,7 +298,7 @@ class AuditLog:
 
     def append(
         self,
-        event: ReviewRequestBase | ReviewResponse | RebuttalBase | EscalationSummary,
+        event: AuditEvent,
         *,
         event_id: str | None = None,
         audit_metadata: Mapping[str, str] | None = None,
@@ -356,7 +380,7 @@ class AuditLog:
 
     def append_prepared(
         self,
-        event: ReviewRequestBase | ReviewResponse | RebuttalBase | EscalationSummary,
+        event: AuditEvent,
         *,
         event_id: str | None = None,
         evidence: ArtifactEvidence | None = None,
@@ -380,6 +404,8 @@ class AuditLog:
             rendered_event = _render_response(event)
         elif isinstance(event, RebuttalBase):
             rendered_event = _render_rebuttal(event)
+        elif isinstance(event, ClosureResponse):
+            rendered_event = _render_closure(event)
         elif isinstance(event, EscalationSummary):
             rendered_event = _render_escalation(event)
         else:

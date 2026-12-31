@@ -41,6 +41,11 @@ The review loop:
 summary of it.
 2. Get reviewer response N (round N) from someone other than you:"""
 
+_CLOSURE_STEP = {
+    True: "*_generate, or *_respond_closure to record one a separate reviewer wrote",
+    False: "record it with *_respond_closure",
+}
+
 _LOOP_TAIL = """\
 3. Act on the verdict:
    - APPROVE: consensus; the review is finished. Open suggestions do not \
@@ -51,14 +56,18 @@ block it.
 rounds 1-2 request RE-REVIEW, which returns to step 2 for the next round.
    - ESCALATE: go to step 5.
 4. There are at most three rounds (three reviewer responses). If round 3 is \
-not APPROVE, you may call *_rebut once more requesting FINAL-POSITION to record \
-your final view. Requesting WITHDRAWN abandons the review in any round.
+not APPROVE, call *_rebut once more. If you fixed a concern, ACCEPT it, include \
+the revised artifact and request CLOSURE-CHECK: the reviewer checks once whether \
+the concerns still open are resolved, raises no new ones, and answers APPROVE or \
+ESCALATE. If you fixed none, request FINAL-POSITION to record your final view. \
+Requesting WITHDRAWN abandons the review in any round.
 5. Escalation: call *_resume with an escalation summary (unresolved concerns, \
 both final positions, the decision needed). Then stop work on the task and \
 hand the decision to the human operator.
 
 Next step: every result has expected_event. review_response means step 2, \
-rebuttal means *_rebut, escalation_summary means *_resume, and null means the \
+rebuttal means *_rebut, closure_response means get the closure check from \
+someone other than you ({closure_step}), escalation_summary means *_resume, and null means the \
 review is finished (state.status is approved, withdrawn or escalated). \
 *_status reloads a review.
 
@@ -81,9 +90,10 @@ def server_instructions(modes: Sequence[str]) -> str:
     if unknown or not modes:
         raise ValueError(f"unknown or missing review modes: {sorted(unknown)}")
     parts = [_INTRO, *(f"- {_MODES[mode]}" for mode in modes), "", _LOOP_HEAD]
-    if {"code", "plan"} & set(modes):
+    can_generate = bool({"code", "plan"} & set(modes))
+    if can_generate:
         parts.append(_GENERATE_STEP)
     if "adr" in modes:
         parts.append(_ADR_STEP)
-    parts.append(_LOOP_TAIL)
+    parts.append(_LOOP_TAIL.format(closure_step=_CLOSURE_STEP[can_generate]))
     return "\n".join(parts)

@@ -21,6 +21,7 @@ from rubber_ducky_protocol.lifecycle import (
     start_review,
 )
 from rubber_ducky_protocol.models import (
+    ClosureResponse,
     EscalationSummary,
     RebuttalBase,
     ReviewRequestBase,
@@ -129,8 +130,8 @@ class SqliteReviewStore:
     """Structured event source for canonical review-state replay.
 
     ``request_model`` and ``rebuttal_model`` bind the domain-specific request
-    and rebuttal types used for (de)serialization; the reviewer response and
-    escalation summary are shared across all domains.
+    and rebuttal types used for (de)serialization; the reviewer's messages and
+    the escalation summary are shared across all domains.
     """
 
     database_path: Path
@@ -142,6 +143,7 @@ class SqliteReviewStore:
         return {
             "review_response": ReviewResponse,
             "rebuttal": self.rebuttal_model,
+            "closure_response": ClosureResponse,
             "escalation_summary": EscalationSummary,
         }
 
@@ -484,6 +486,8 @@ class SqliteReviewStore:
             event_type = "review_response"
         elif isinstance(event, RebuttalBase):
             event_type = "rebuttal"
+        elif isinstance(event, ClosureResponse):
+            event_type = "closure_response"
         elif isinstance(event, EscalationSummary):
             event_type = "escalation_summary"
         else:

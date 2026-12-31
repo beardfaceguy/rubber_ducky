@@ -161,10 +161,17 @@ def _read_events(journal: sqlite3.Connection, threads: dict[str, _Thread]) -> No
     for thread_id, event_type, payload_json, metadata_json in events:
         thread = threads[thread_id]
         payload = json.loads(payload_json)
-        if event_type == "review_response":
+        if event_type in ("review_response", "closure_response"):
             metadata = json.loads(metadata_json)
             reviewer = (metadata.get("provider"), metadata.get("model"))
             thread.usages[reviewer].append(ReviewUsage.from_metadata(metadata))
+        if event_type == "closure_response":
+            thread.resolved.update(
+                finding["concern_id"]
+                for finding in payload["findings"]
+                if finding["resolved"]
+            )
+        elif event_type == "review_response":
             for concern in payload["blocking_concerns"]:
                 thread.raised_by[concern["id"]] = reviewer
             thread.resolved.update(payload["resolved_concern_ids"])

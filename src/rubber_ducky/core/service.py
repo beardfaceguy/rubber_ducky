@@ -177,7 +177,10 @@ class ReviewService:
         environment: Mapping[str, str] | None = None,
         usage_recorder: UsageRecorder | None = None,
     ) -> ReviewState:
-        """Generate, validate, persist, and audit one reviewer response.
+        """Generate, validate, persist, and audit the reviewer's next message.
+
+        That is a numbered response or, when the worker asked for one, the
+        closure response.
 
         Retrying a persisted event skips model invocation. Concurrent first
         attempts can both invoke the provider; event idempotency still permits
@@ -222,7 +225,7 @@ class ReviewService:
                     thread_id,
                     history,
                     event_id,
-                    len(state.responses) + 1,
+                    min(len(state.responses) + 1, 3),
                     rejected,
                     config_metadata,
                 ),
@@ -359,7 +362,8 @@ class ReviewService:
             applied_events = (
                 len(checkpoint_review.responses)
                 + len(checkpoint_review.rebuttals)
-                + (1 if checkpoint_review.escalation_summary is not None else 0)
+                + (checkpoint_review.closure_response is not None)
+                + (checkpoint_review.escalation_summary is not None)
             )
             if applied_events > len(events):
                 raise PersistenceConflict("checkpoint is ahead of canonical journal")

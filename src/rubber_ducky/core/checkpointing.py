@@ -8,6 +8,8 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from rubber_ducky_protocol.lifecycle import ReviewState, ReviewStatus
 from rubber_ducky_protocol.models import (
     BlockingConcernResponse,
+    ClosureFinding,
+    ClosureResponse,
     Concern,
     ConcernKind,
     Disposition,
@@ -29,6 +31,8 @@ _REVIEW_CHECKPOINT_TYPES: tuple[type, ...] = (
     ReviewRequestBase,
     ReviewResponse,
     RebuttalBase,
+    ClosureResponse,
+    ClosureFinding,
     EscalationSummary,
     Concern,
     PriorConcernResponse,

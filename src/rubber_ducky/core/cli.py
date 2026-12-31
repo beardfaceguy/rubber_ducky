@@ -20,6 +20,7 @@ from rubber_ducky_protocol.lifecycle import (
     expected_event_type,
 )
 from rubber_ducky_protocol.models import (
+    ClosureResponse,
     EscalationSummary,
     RebuttalBase,
     ReviewRequestBase,
@@ -58,7 +59,7 @@ def _build_parser(prog: str) -> JsonArgumentParser:
     status = commands.add_parser("status")
     status.add_argument("thread_id")
 
-    for name in ("respond", "rebut", "resume"):
+    for name in ("respond", "rebut", "respond-closure", "resume"):
         event = commands.add_parser(name)
         event.add_argument("thread_id")
         event.add_argument("event_id")
@@ -171,6 +172,7 @@ def build_main(
                 model = {
                     "respond": ReviewResponse,
                     "rebut": rebuttal_model,
+                    "respond-closure": ClosureResponse,
                     "resume": EscalationSummary,
                 }[arguments.command]
                 event = _read_model(arguments.input, model)

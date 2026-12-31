@@ -50,7 +50,7 @@ They differ only in the tool surface:
   payload is a diff.
 - `rubber_ducky_plan` → the `rubber-ducky-plan` CLI and `rubber_ducky_plan_*` MCP tools;
   payload is a plan document.
-- `rubber_ducky_adr` → the `rubber-ducky-adr` CLI and five
+- `rubber_ducky_adr` → the `rubber-ducky-adr` CLI and six
   `rubber_ducky_adr_*` MCP tools; payload is exact ADR/evidence bytes and there
   is no `generate` operation.
 

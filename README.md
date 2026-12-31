@@ -13,7 +13,7 @@ It reviews three kinds of artifact through one shared protocol:
 - **Plan review** — the reviewed artifact is a structured plan document. CLI
   `rubber-ducky-plan`, MCP tools `rubber_ducky_plan_*`, skill `rubber_ducky_plan`.
 - **ADR review** — the reviewed artifact is exact Proposed ADR Markdown plus
-  immutable evidence. CLI `rubber-ducky-adr`, five MCP tools
+  immutable evidence. CLI `rubber-ducky-adr`, six MCP tools
   `rubber_ducky_adr_*`, skill `rubber_ducky_adr`. Reviewer responses come from
   a separate read-only context; there is no automatic ADR generation tool.
 
@@ -36,11 +36,14 @@ and reviewer configuration; only the payload differs.
    resolved merely because the calling agent accepted it; the reviewer must
    verify the change.
 5. The exchange continues until the reviewer returns `APPROVE`, or until the
-   third and final review round. If blockers remain after round three, the
-   agents record their final positions and ask a human to choose the best
-   course of action.
+   third and final review round.
+6. If blockers remain after round three and the calling agent fixes any of them,
+   it can ask for one closure check. The reviewer then checks only the concerns
+   still open, raises no new ones, and approves the review if all are resolved.
+7. Otherwise the agents record their final positions and ask a human to choose
+   the best course of action.
 
-There are at most three reviewer responses and at most one calling-agent
+There are at most three review rounds and at most one calling-agent
 rebuttal after each response—not three sets of three rebuttals. The MCP server
 enforces the order and required response fields. The bundled agent skill tells
 the calling agent to evaluate concerns honestly rather than automatically
@@ -167,6 +170,7 @@ rubber-ducky-code --workspace /path/to/project status THREAD
 rubber-ducky-code --workspace /path/to/project review THREAD EVENT --provider openai --model MODEL
 rubber-ducky-code --workspace /path/to/project respond THREAD EVENT --input response.json
 rubber-ducky-code --workspace /path/to/project rebut THREAD EVENT --input rebuttal.json
+rubber-ducky-code --workspace /path/to/project respond-closure THREAD EVENT --input closure.json
 rubber-ducky-code --workspace /path/to/project resume THREAD EVENT --input summary.json
 ```
 
@@ -202,7 +206,8 @@ A plan review request carries a structured `plan` instead:
 A `rubber-ducky-plan rebut` input carries `revised_plan` (a full plan document, or
 `null` when nothing changed) in place of the code domain's `revised_diff`.
 
-`rubber-ducky-adr` exposes `start`, `status`, `respond`, `rebut`, and `resume`
+`rubber-ducky-adr` exposes `start`, `status`, `respond`, `rebut`,
+`respond-closure`, and `resume`
 only. Start requires `--evidence evidence.json`; an accepted-concern rebuttal
 requires a revised evidence file. See `skill/rubber_ducky_adr/SKILL.md` for the
 exact payload and human-acceptance boundary.
@@ -560,10 +565,12 @@ to go back.
 
 The unified server `rubber-ducky-mcp` exposes all review modes on one process: the
 code tools `rubber_ducky_code_start`, `rubber_ducky_code_status`, `rubber_ducky_code_generate`,
-`rubber_ducky_code_respond`, `rubber_ducky_code_rebut`, `rubber_ducky_code_resume`, and the
+`rubber_ducky_code_respond`, `rubber_ducky_code_rebut`,
+`rubber_ducky_code_respond_closure`, `rubber_ducky_code_resume`, and the
 plan tools `rubber_ducky_plan_start`, `rubber_ducky_plan_status`, `rubber_ducky_plan_generate`,
-`rubber_ducky_plan_respond`, `rubber_ducky_plan_rebut`, `rubber_ducky_plan_resume`, and
-the five `rubber_ducky_adr_*` tools. It uses stdio;
+`rubber_ducky_plan_respond`, `rubber_ducky_plan_rebut`,
+`rubber_ducky_plan_respond_closure`, `rubber_ducky_plan_resume`, and
+the six `rubber_ducky_adr_*` tools. It uses stdio;
 MCP clients start it automatically. The standalone `rubber-ducky-code-mcp` and
 `rubber-ducky-plan-mcp` and `rubber-ducky-adr-mcp` servers expose only their
 own toolset if you prefer to register a single review mode.

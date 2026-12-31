@@ -2,11 +2,12 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator
 
 from rubber_ducky.adr.models import (
     AdrRebuttal,
@@ -17,7 +18,7 @@ from rubber_ducky.adr.models import (
 )
 from rubber_ducky.adr.service import AdrReviewService
 from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
-from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
+from rubber_ducky_protocol.models import ClosureResponse, EscalationSummary, ReviewResponse
 from rubber_ducky.mcp_instructions import server_instructions
 
 
@@ -50,6 +51,12 @@ def _execute(
     except Exception as error:
         raise ToolError(f"{type(error).__name__}: {error}") from error
 
+
+# The MCP library parses a JSON string before validation unless the parameter is
+# exactly ``str``, which would lose the bytes the evidence hash was taken from.
+_OptionalText = Annotated[
+    str, BeforeValidator(lambda value: "" if value is None else value)
+]
 
 _IDEMPOTENT_WRITE = ToolAnnotations(
     readOnlyHint=False,
@@ -97,7 +104,7 @@ def submit_rebuttal(
     thread_id: str,
     event_id: str,
     rebuttal: AdrRebuttal,
-    evidence_json: str | None = None,
+    evidence_json: _OptionalText = "",
 ) -> ReviewToolResult:
     return _execute(
         thread_id,
@@ -106,9 +113,21 @@ def submit_rebuttal(
             event_id,
             AdrRebuttalInput(
                 rebuttal=rebuttal,
-                evidence_json=evidence_json,
+                evidence_json=evidence_json or None,
             ),
         ),
+    )
+
+
+def submit_closure_response(
+    workspace: str,
+    thread_id: str,
+    event_id: str,
+    response: ClosureResponse,
+) -> ReviewToolResult:
+    return _execute(
+        thread_id,
+        lambda: _service(workspace).submit(thread_id, event_id, response),
     )
 
 
@@ -125,7 +144,7 @@ def resume_escalation(
 
 
 def register_tools(target: MCPServer) -> None:
-    """Register the five ADR review tools onto ``target``."""
+    """Register the six ADR review tools onto ``target``."""
 
     target.tool(
         name="rubber_ducky_adr_start",
@@ -164,17 +183,30 @@ def register_tools(target: MCPServer) -> None:
             "Author: answer a REVISE response with ACCEPT, DISPUTE or CLARIFY for "
             "every blocking concern by ID. An ACCEPT carries the full revised "
             "Proposed ADR and a new evidence file; a dispute or clarification "
-            "leaves both unchanged. Request RE-REVIEW (rounds 1-2), FINAL-POSITION "
-            "(round 3) or WITHDRAWN."
+            "leaves both unchanged. Request RE-REVIEW (rounds 1-2), CLOSURE-CHECK "
+            "(round 3, when you fixed a concern), FINAL-POSITION (round 3, when you "
+            "fixed none) or WITHDRAWN."
         ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(submit_rebuttal)
     target.tool(
+        name="rubber_ducky_adr_respond_closure",
+        description=(
+            "Record, verbatim, a separate, independent reviewer's closure response: "
+            "whether the fixes sent with CLOSURE-CHECK resolve each concern still "
+            "open after round 3. Never write it yourself for your own ADR."
+        ),
+        annotations=_IDEMPOTENT_WRITE,
+        structured_output=True,
+    )(submit_closure_response)
+    target.tool(
         name="rubber_ducky_adr_resume",
         description=(
-            "Author: record the escalation summary when round 3 ends without "
-            "APPROVE or the reviewer returns ESCALATE. The review ends as "
+            "Author: record the escalation summary when round 3 or its closure "
+            "check ends without APPROVE, or the reviewer returns ESCALATE. After "
+            "round 3, if you fixed a concern, request CLOSURE-CHECK first. The "
+            "review ends as "
             "escalated; then stop and hand the decision to the human operator."
         ),
         annotations=_IDEMPOTENT_WRITE,

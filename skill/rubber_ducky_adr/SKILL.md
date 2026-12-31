@@ -39,6 +39,7 @@ rubber-ducky-adr --workspace PATH status THREAD
 rubber-ducky-adr --workspace PATH respond THREAD EVENT --input response.json
 rubber-ducky-adr --workspace PATH rebut THREAD EVENT \
   --input rebuttal.json [--evidence evidence.json]
+rubber-ducky-adr --workspace PATH respond-closure THREAD EVENT --input closure.json
 rubber-ducky-adr --workspace PATH resume THREAD EVENT --input summary.json
 ```
 
@@ -48,9 +49,10 @@ rubber-ducky-adr --workspace PATH resume THREAD EVENT --input summary.json
 - `rubber_ducky_adr_status`
 - `rubber_ducky_adr_respond`
 - `rubber_ducky_adr_rebut`
+- `rubber_ducky_adr_respond_closure`
 - `rubber_ducky_adr_resume`
 
-All five operations are durable writes; status may repair a lagging checkpoint.
+All six operations are durable writes; status may repair a lagging checkpoint.
 There is intentionally no `rubber_ducky_adr_generate` tool.
 
 ## Fallback

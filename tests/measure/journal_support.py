@@ -43,7 +43,7 @@ def response(round_number=1, raises=(), resolves=(), verdict=None) -> ReviewResp
     )
 
 
-def rebuttal(round_number=1, **answers) -> Rebuttal:
+def rebuttal(round_number=1, requesting="RE-REVIEW", **answers) -> Rebuttal:
     return Rebuttal(
         round=round_number,
         position="PARTIAL",
@@ -52,7 +52,7 @@ def rebuttal(round_number=1, **answers) -> Rebuttal:
             for concern, answer in answers.items()
         ],
         revised_diff="+revised" if "ACCEPT" in answers.values() else UNCHANGED_DIFF,
-        requesting="RE-REVIEW",
+        requesting=requesting,
     )
 
 

@@ -59,7 +59,10 @@ def _wait_for_event(state: ReviewWorkflowState) -> ReviewWorkflowState:
         "status": review.status.value,
         "event_type": event_type,
     }
-    if review.status is not ReviewStatus.AWAITING_ESCALATION_SUMMARY:
+    if review.status not in {
+        ReviewStatus.AWAITING_CLOSURE_RESPONSE,
+        ReviewStatus.AWAITING_ESCALATION_SUMMARY,
+    }:
         payload["round"] = expected_round
     validation_error: str | None = None
     while True:

@@ -14,6 +14,8 @@ below is identical across domains.
 
 **Changelog:**
 
+- v1.3, added 2026-12-31 — The closure check: the reviewer can confirm fixes
+  made after round 3. Reviews that don't request it are unchanged.
 - v1.3 — Defined exact round counting, terminal message values, and ID
   allocation, and required reviewer verification before consensus. Generalized
   the reviewed artifact so code and plan domains share one protocol.
@@ -50,9 +52,15 @@ If your role is ambiguous, ask the operator to clarify before proceeding.
    numbered **Review Response**.
 5. The exchange continues until consensus or the end of round 3.
 6. If the round-3 response is not APPROVE, the worker may append a round-3
-   rebuttal requesting FINAL-POSITION to record its final position, then
-   records the deadlock and **escalates to the human operator**. The reviewer
-   must not send a round-4 response.
+   rebuttal:
+   - If it fixed at least one open concern, it requests CLOSURE-CHECK. The
+     reviewer then sends one **Closure Response**, which approves the review or
+     leaves the unresolved concerns for escalation.
+   - Otherwise it requests FINAL-POSITION to record its final position.
+
+   Unless the Closure Response is APPROVE, the worker then records the deadlock
+   and **escalates to the human operator**. The reviewer must not send a round-4
+   response; a Closure Response is not one.
 
 A review has at most three numbered reviewer responses:
 
@@ -154,9 +162,26 @@ If the rebuttal only disputes or clarifies concerns and nothing changed, state
 ### New Points
 <Numbered list: R1, R2, ... New arguments or evidence, or "None.">
 
-**Requesting:** RE-REVIEW | WITHDRAWN | FINAL-POSITION
-<RE-REVIEW is valid only in rounds 1-2. FINAL-POSITION is valid only in round
-3. WITHDRAWN is valid in any round.>
+**Requesting:** RE-REVIEW | WITHDRAWN | CLOSURE-CHECK | FINAL-POSITION
+<RE-REVIEW is valid only in rounds 1-2. CLOSURE-CHECK and FINAL-POSITION are
+valid only in round 3; CLOSURE-CHECK needs at least one ACCEPT. WITHDRAWN is
+valid in any round.>
+```
+
+### 4. Closure Response (reviewer → worker)
+
+Sent once, only after a round-3 rebuttal requesting CLOSURE-CHECK.
+
+```markdown
+## Closure Response
+### Findings on Open Concerns
+<Every concern still open, BY ID, and no other: "B1: resolved — <what you
+checked in the revision>" or "B2: still open — <what is still wrong>". New
+concerns cannot be raised. A fix that breaks something else which must be fixed
+does not resolve its concern; say what it breaks.>
+
+**Verdict:** APPROVE | ESCALATE
+<APPROVE only if every finding is resolved.>
 ```
 
 ---
@@ -183,7 +208,7 @@ If the rebuttal only disputes or clarifies concerns and nothing changed, state
   between agents (use sparingly; normally rounds run their course).
 
 ### Consensus
-- Consensus = a Review Response with verdict **APPROVE**.
+- Consensus = a Review Response or Closure Response with verdict **APPROVE**.
 - A revision plan or an ACCEPT response is not consensus. Accepted changes
   must be applied, included in the rebuttal, and verified by the reviewer.
 - Only blocking concerns can prevent APPROVE. Do not deadlock over
@@ -206,8 +231,8 @@ If the rebuttal only disputes or clarifies concerns and nothing changed, state
   entry that depends on it.
 
 ### Escalation report
-When the round-3 response does not reach consensus (or a party issues
-ESCALATE), the worker appends to the log:
+When neither the round-3 response nor a closure check reaches consensus (or a
+party issues ESCALATE), the worker appends to the log:
 
 ```markdown
 ## Escalation Summary
