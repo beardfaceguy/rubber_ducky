@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rubber-ducky"
-version = "0.7.0"
+version = "0.8.0"
 description = "Deterministic protocol engine for agent-to-agent code and plan review"
 requires-python = ">=3.12"
 license = "MIT"
@@ -16,7 +16,7 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.1.1",
     "mcp>=2.0.0",
     "pydantic>=2.13.4",
-    "rubber-ducky-protocol @ git+https://github.com/beardfaceguy/rubber_ducky.git@4c1c6cb7d68255714f6235a0aee3b93c5b69cf65#subdirectory=packages/rubber-ducky-protocol",
+    "rubber-ducky-protocol @ git+https://github.com/beardfaceguy/rubber_ducky.git@349beac532079e8ea69b82295a8940645569b156#subdirectory=packages/rubber-ducky-protocol",
     "python-dotenv>=1.2.3",
 ]
 
