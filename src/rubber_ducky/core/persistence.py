@@ -6,12 +6,13 @@ import time
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from rubber_ducky.core.checkpointing import review_checkpoint_serializer
-from rubber_ducky.core.usage import USAGE_METADATA_KEYS
+from rubber_ducky.core.usage import USAGE_METADATA_KEYS, ReviewUsage
 from rubber_ducky_protocol.lifecycle import (
     ReviewEvent,
     ReviewState,
@@ -170,6 +171,18 @@ class SqliteReviewStore:
                     thread_id TEXT NOT NULL,
                     event_id TEXT NOT NULL,
                     PRIMARY KEY (thread_id, event_id),
+                    FOREIGN KEY (thread_id) REFERENCES reviews(thread_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS failed_generations (
+                    id INTEGER PRIMARY KEY,
+                    thread_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    failed_at TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    error_type TEXT NOT NULL,
+                    usage_json TEXT NOT NULL,
                     FOREIGN KEY (thread_id) REFERENCES reviews(thread_id)
                 );
                 """
@@ -367,6 +380,41 @@ class SqliteReviewStore:
                 VALUES (?, ?)
                 """,
                 (thread_id, event_id),
+            )
+
+    def record_failed_generation(
+        self,
+        thread_id: str,
+        event_id: str,
+        *,
+        provider: str,
+        model: str,
+        error_type: str,
+        usage: ReviewUsage,
+    ) -> None:
+        """Keep the token counts of a generation that produced no event.
+
+        They have their own table because versions before 0.5.0 refuse a
+        review whose events hold metadata they don't know.
+        """
+
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO failed_generations(
+                    thread_id, event_id, failed_at, provider, model,
+                    error_type, usage_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    thread_id,
+                    event_id,
+                    datetime.now(UTC).isoformat(),
+                    provider,
+                    model,
+                    error_type,
+                    usage.model_dump_json(),
+                ),
             )
 
     @contextmanager

@@ -2,6 +2,7 @@
 
 import json
 import re
+import sqlite3
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from functools import cached_property
@@ -209,45 +210,82 @@ class ReviewService:
                 )
 
         state = self.status(thread_id)
-        model = (factory or ReviewerModelFactory()).create(
-            config,
-            environment=environment,
-        )
-        generated = ReviewerAdapter(
-            model,
-            on_rejected=lambda rejected: self._store_rejected_generation(
-                thread_id,
-                history,
-                event_id,
-                len(state.responses) + 1,
-                rejected,
-                config_metadata,
-            ),
-            usage_recorder=recorder,
-        ).review_with_diagnostics(state)
-        usage = recorder.usage
-        assert usage is not None  # A review was generated, so a model was called.
-        metadata = {
-            **config_metadata,
-            **usage.to_metadata(),
-            "validation_attempts": str(generated.attempts),
-        }
-        if generated.validation_errors:
-            metadata["validation_errors"] = "\n\n".join(generated.validation_errors)[
-                :2000
-            ]
-        if generated.withdrawn_concerns:
-            # JSON keeps the text on one line, as the audit log's marker needs.
-            metadata["withdrawn_concerns"] = json.dumps(
-                [asdict(concern) for concern in generated.withdrawn_concerns],
-                ensure_ascii=False,
+        metadata: dict[str, str] | None = None
+        try:
+            model = (factory or ReviewerModelFactory()).create(
+                config,
+                environment=environment,
             )
-        return self.submit(
-            thread_id,
-            event_id,
-            generated.response,
-            metadata=metadata,
-        )
+            generated = ReviewerAdapter(
+                model,
+                on_rejected=lambda rejected: self._store_rejected_generation(
+                    thread_id,
+                    history,
+                    event_id,
+                    len(state.responses) + 1,
+                    rejected,
+                    config_metadata,
+                ),
+                usage_recorder=recorder,
+            ).review_with_diagnostics(state)
+            usage = recorder.usage
+            assert usage is not None  # A review was generated, so a model was called.
+            metadata = {
+                **config_metadata,
+                **usage.to_metadata(),
+                "validation_attempts": str(generated.attempts),
+            }
+            if generated.validation_errors:
+                metadata["validation_errors"] = "\n\n".join(generated.validation_errors)[
+                    :2000
+                ]
+            if generated.withdrawn_concerns:
+                # JSON keeps the text on one line, as the audit log's marker needs.
+                metadata["withdrawn_concerns"] = json.dumps(
+                    [asdict(concern) for concern in generated.withdrawn_concerns],
+                    ensure_ascii=False,
+                )
+            return self.submit(
+                thread_id,
+                event_id,
+                generated.response,
+                metadata=metadata,
+            )
+        except BaseException as error:  # Ctrl+C must not lose the tokens either.
+            self._record_failure(
+                thread_id, event_id, config, recorder.usage, metadata, error
+            )
+            raise
+
+    def _record_failure(
+        self,
+        thread_id: str,
+        event_id: str,
+        config: ReviewerModelConfig,
+        usage: ReviewUsage | None,
+        metadata: Mapping[str, str] | None,
+        error: BaseException,
+    ) -> None:
+        """Keep a failed generation's tokens, unless its event already has them."""
+
+        if usage is None:
+            return
+        try:
+            if metadata is not None and any(
+                stored.event_id == event_id and stored.metadata == metadata
+                for stored in self.store.load_history(thread_id).events
+            ):
+                return
+            self.store.record_failed_generation(
+                thread_id,
+                event_id,
+                provider=config.provider,
+                model=config.model,
+                error_type=type(error).__name__,
+                usage=usage,
+            )
+        except sqlite3.Error as storage_error:
+            error.add_note(f"its token counts could not be stored: {storage_error}")
 
     def _store_rejected_generation(
         self,
