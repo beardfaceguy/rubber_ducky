@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from rubber_ducky.core.adapters import RejectedGeneration, ReviewerAdapter
 from rubber_ducky.core.audit import ArtifactConflict, AuditIdentityConflict, AuditLog
 from rubber_ducky_protocol.lifecycle import ReviewEvent, ReviewState, replay_review
-from rubber_ducky_protocol.models import RebuttalBase, ReviewRequestBase
+from rubber_ducky_protocol.models import HumanDecision, RebuttalBase, ReviewRequestBase
 from rubber_ducky.core.persistence import (
     PersistenceConflict,
     SqliteReviewStore,
@@ -25,7 +25,7 @@ from rubber_ducky.core.persistence import (
 )
 from rubber_ducky.core.reviewer_config import ReviewerModelConfig, ReviewerModelFactory
 from rubber_ducky.core.usage import ReviewUsage, UsageRecorder
-from rubber_ducky.core.workflow import build_review_graph
+from rubber_ducky.core.workflow import build_review_graph, record_human_decision
 
 
 @dataclass(frozen=True)
@@ -364,6 +364,7 @@ class ReviewService:
                 + len(checkpoint_review.rebuttals)
                 + (checkpoint_review.closure_response is not None)
                 + (checkpoint_review.escalation_summary is not None)
+                + (checkpoint_review.human_decision is not None)
             )
             if applied_events > len(events):
                 raise PersistenceConflict("checkpoint is ahead of canonical journal")
@@ -376,7 +377,10 @@ class ReviewService:
                 raise PersistenceConflict("checkpoint diverges from canonical journal")
 
             for event in events[applied_events:]:
-                graph.invoke(Command(resume=event), config)
+                if isinstance(event, HumanDecision):
+                    record_human_decision(graph, config, event)
+                else:
+                    graph.invoke(Command(resume=event), config)
 
             final_review = graph.get_state(config).values["review"]
             if final_review != canonical:

@@ -16,7 +16,9 @@ from pathlib import Path
 from rubber_ducky_protocol.models import (
     ClosureResponse,
     Concern,
+    DecisionOutcome,
     EscalationSummary,
+    HumanDecision,
     RebuttalBase,
     ReviewRequestBase,
     ReviewResponse,
@@ -28,6 +30,7 @@ AuditEvent = (
     | RebuttalBase
     | ClosureResponse
     | EscalationSummary
+    | HumanDecision
 )
 
 _TASK_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -179,6 +182,19 @@ def _render_escalation(summary: EscalationSummary) -> str:
         f"**Worker's final position:** {summary.worker_position}\n"
         f"**Reviewer's final position:** {summary.reviewer_position}\n"
         f"**Decision needed from operator:** {summary.decision_needed}\n"
+    )
+
+
+def _render_human_decision(decision: HumanDecision) -> str:
+    outcome = {
+        DecisionOutcome.SIDED_WITH_REVIEWER: "sided with the reviewer",
+        DecisionOutcome.SIDED_WITH_WORKER: "sided with the worker",
+        DecisionOutcome.OTHER: "other",
+    }[decision.outcome]
+    return (
+        "## Human Decision\n"
+        f"**Outcome:** {outcome}\n"
+        f"**Decision:** {decision.decision}\n"
     )
 
 
@@ -408,6 +424,8 @@ class AuditLog:
             rendered_event = _render_closure(event)
         elif isinstance(event, EscalationSummary):
             rendered_event = _render_escalation(event)
+        elif isinstance(event, HumanDecision):
+            rendered_event = _render_human_decision(event)
         else:
             raise TypeError(f"unsupported audit event: {type(event).__name__}")
         metadata = self._metadata(safe_event_id, evidence, audit_metadata)

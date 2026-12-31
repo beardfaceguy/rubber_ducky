@@ -46,6 +46,11 @@ _CLOSURE_STEP = {
     False: "record it with *_respond_closure",
 }
 
+_RESOLVE_STEP = """\
+   - code/plan: once the operator has told you their decision, record it with \
+*_resolve. Never decide yourself.
+"""
+
 _LOOP_TAIL = """\
 3. Act on the verdict:
    - APPROVE: consensus; the review is finished. Open suggestions do not \
@@ -64,11 +69,11 @@ Requesting WITHDRAWN abandons the review in any round.
 5. Escalation: call *_resume with an escalation summary (unresolved concerns, \
 both final positions, the decision needed). Then stop work on the task and \
 hand the decision to the human operator.
-
+{resolve_step}
 Next step: every result has expected_event. review_response means step 2, \
 rebuttal means *_rebut, closure_response means get the closure check from \
 someone other than you ({closure_step}), escalation_summary means *_resume, and null means the \
-review is finished (state.status is approved, withdrawn or escalated). \
+review is finished (state.status is approved, withdrawn, escalated or resolved). \
 *_status reloads a review.
 
 Rules:
@@ -98,5 +103,10 @@ def server_instructions(modes: Sequence[str]) -> str:
         parts.append(_GENERATE_STEP)
     if "adr" in modes:
         parts.append(_ADR_STEP)
-    parts.append(_LOOP_TAIL.format(closure_step=_CLOSURE_STEP[can_generate]))
+    parts.append(
+        _LOOP_TAIL.format(
+            closure_step=_CLOSURE_STEP[can_generate],
+            resolve_step=_RESOLVE_STEP if can_generate else "",
+        )
+    )
     return "\n".join(parts)

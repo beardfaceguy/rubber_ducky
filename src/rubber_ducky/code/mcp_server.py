@@ -16,7 +16,12 @@ from pydantic import BaseModel, Field, JsonValue
 from rubber_ducky.code.models import CodeReviewState, Rebuttal, ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
 from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
-from rubber_ducky_protocol.models import ClosureResponse, EscalationSummary, ReviewResponse
+from rubber_ducky_protocol.models import (
+    ClosureResponse,
+    EscalationSummary,
+    HumanDecision,
+    ReviewResponse,
+)
 from rubber_ducky.mcp_instructions import server_instructions
 from rubber_ducky.core.reviewer_config import load_reviewer_config
 from rubber_ducky.core.usage import ReviewUsage, UsageRecorder
@@ -202,8 +207,20 @@ def resume_escalation(
     )
 
 
+def record_human_decision(
+    workspace: str,
+    thread_id: str,
+    event_id: str,
+    decision: HumanDecision,
+) -> ReviewToolResult:
+    return _execute(
+        thread_id,
+        lambda: _service(workspace).submit(thread_id, event_id, decision),
+    )
+
+
 def register_tools(target: MCPServer) -> None:
-    """Register the seven code-review tools onto ``target``."""
+    """Register the eight code-review tools onto ``target``."""
 
     target.tool(
         name="rubber_ducky_code_start",
@@ -283,6 +300,16 @@ def register_tools(target: MCPServer) -> None:
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(resume_escalation)
+    target.tool(
+        name="rubber_ducky_code_resolve",
+        description=(
+            "Record what the human operator decided about an escalated review, in "
+            "their words, and whom they sided with. Only after they have told you "
+            "their decision. Never decide yourself."
+        ),
+        annotations=_IDEMPOTENT_WRITE,
+        structured_output=True,
+    )(record_human_decision)
 
 
 server = MCPServer(

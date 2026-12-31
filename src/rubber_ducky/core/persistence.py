@@ -23,6 +23,7 @@ from rubber_ducky_protocol.lifecycle import (
 from rubber_ducky_protocol.models import (
     ClosureResponse,
     EscalationSummary,
+    HumanDecision,
     RebuttalBase,
     ReviewRequestBase,
     ReviewResponse,
@@ -58,6 +59,7 @@ class StoredEvent:
     event_id: str
     event: ReviewEvent
     metadata: dict[str, str]
+    created_at: datetime | None  # None before 0.8.0
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,7 @@ class StoredReview:
     request: ReviewRequestBase
     audit_slug: str | None
     events: tuple[StoredEvent, ...]
+    created_at: datetime | None  # None before 0.8.0
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,45 @@ def _switch_to_wal(connection: sqlite3.Connection) -> None:
         delay = min(delay * 2, 0.05)
 
 
+_ADDED_COLUMNS = (
+    ("review_events", "metadata_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("review_events", "created_at", "TEXT"),
+    ("reviews", "created_at", "TEXT"),
+)
+
+
+def _missing_columns(connection: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    return [
+        (table, column, definition)
+        for table, column, definition in _ADDED_COLUMNS
+        if column
+        not in {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+    ]
+
+
+def _add_missing_columns(connection: sqlite3.Connection) -> None:
+    """Upgrade a journal written by an older version.
+
+    Older versions can go on using it: they name the columns they write, and
+    leave the times they don't know about empty.
+    """
+
+    if not _missing_columns(connection):
+        return
+    # Look again under the write lock: another process may be doing the same.
+    connection.execute("BEGIN IMMEDIATE")
+    for table, column, definition in _missing_columns(connection):
+        connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _time(value: str | None) -> datetime | None:
+    return None if value is None else datetime.fromisoformat(value)
+
+
 @dataclass(frozen=True)
 class SqliteReviewStore:
     """Structured event source for canonical review-state replay.
@@ -145,6 +187,7 @@ class SqliteReviewStore:
             "rebuttal": self.rebuttal_model,
             "closure_response": ClosureResponse,
             "escalation_summary": EscalationSummary,
+            "human_decision": HumanDecision,
         }
 
     def __post_init__(self) -> None:
@@ -154,7 +197,8 @@ class SqliteReviewStore:
                 CREATE TABLE IF NOT EXISTS reviews (
                     thread_id TEXT PRIMARY KEY,
                     request_json TEXT NOT NULL,
-                    audit_slug TEXT
+                    audit_slug TEXT,
+                    created_at TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS review_events (
@@ -164,6 +208,7 @@ class SqliteReviewStore:
                     event_type TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
                     metadata_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT,
                     PRIMARY KEY (thread_id, sequence),
                     UNIQUE (thread_id, event_id),
                     FOREIGN KEY (thread_id) REFERENCES reviews(thread_id)
@@ -189,19 +234,7 @@ class SqliteReviewStore:
                 );
                 """
             )
-            event_columns = {
-                row[1]
-                for row in connection.execute(
-                    "PRAGMA table_info(review_events)"
-                ).fetchall()
-            }
-            if "metadata_json" not in event_columns:
-                connection.execute(
-                    """
-                    ALTER TABLE review_events
-                    ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'
-                    """
-                )
+            _add_missing_columns(connection)
 
     def create_review(
         self,
@@ -216,10 +249,11 @@ class SqliteReviewStore:
             try:
                 connection.execute(
                     """
-                    INSERT INTO reviews(thread_id, request_json, audit_slug)
-                    VALUES (?, ?, ?)
+                    INSERT INTO reviews(
+                        thread_id, request_json, audit_slug, created_at
+                    ) VALUES (?, ?, ?, ?)
                     """,
-                    (thread_id, request.model_dump_json(), audit_slug),
+                    (thread_id, request.model_dump_json(), audit_slug, _now()),
                 )
             except sqlite3.IntegrityError as error:
                 existing = connection.execute(
@@ -318,8 +352,8 @@ class SqliteReviewStore:
                 """
                 INSERT INTO review_events(
                     thread_id, sequence, event_id, event_type, payload_json
-                    , metadata_json
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    , metadata_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     thread_id,
@@ -328,6 +362,7 @@ class SqliteReviewStore:
                     event_type,
                     payload_json,
                     metadata_json,
+                    _now(),
                 ),
             )
             return EventAppendResult(state=next_state, appended=True)
@@ -448,7 +483,7 @@ class SqliteReviewStore:
     ) -> StoredReview:
         request_row = connection.execute(
             """
-            SELECT request_json, audit_slug
+            SELECT request_json, audit_slug, created_at
             FROM reviews
             WHERE thread_id = ?
             """,
@@ -458,7 +493,7 @@ class SqliteReviewStore:
             raise ReviewNotFound(thread_id)
         event_rows = connection.execute(
             """
-            SELECT event_id, event_type, payload_json, metadata_json
+            SELECT event_id, event_type, payload_json, metadata_json, created_at
             FROM review_events
             WHERE thread_id = ?
             ORDER BY sequence
@@ -470,14 +505,22 @@ class SqliteReviewStore:
                 event_id=event_id,
                 event=self._deserialize_event(event_type, payload_json),
                 metadata=self._validate_metadata(json.loads(metadata_json)),
+                created_at=_time(created_at),
             )
-            for event_id, event_type, payload_json, metadata_json in event_rows
+            for (
+                event_id,
+                event_type,
+                payload_json,
+                metadata_json,
+                created_at,
+            ) in event_rows
         )
         request = self.request_model.model_validate_json(request_row[0])
         return StoredReview(
             request=request,
             audit_slug=request_row[1],
             events=stored_events,
+            created_at=_time(request_row[2]),
         )
 
     @staticmethod
@@ -490,6 +533,8 @@ class SqliteReviewStore:
             event_type = "closure_response"
         elif isinstance(event, EscalationSummary):
             event_type = "escalation_summary"
+        elif isinstance(event, HumanDecision):
+            event_type = "human_decision"
         else:
             raise TypeError(f"unsupported event type: {type(event).__name__}")
         return event_type, event.model_dump_json()
