@@ -56,16 +56,21 @@ class ArtifactConflict(ValueError):
     """Raised when an existing artifact differs from the reviewed bytes."""
 
 
-def _is_cut_short(existing: bytes, content: bytes) -> bool:
-    return existing != content and content.startswith(existing)
+def _is_unfinished(existing: bytes, content: bytes) -> bool:
+    """Whether an older version created the file, but ended before writing to it.
+
+    Any other difference may be the content of another request: keep that.
+    """
+
+    return bool(content) and not existing
 
 
 def _create_whole(path: Path, content: bytes) -> bool:
     """Create ``path`` with all of ``content``, and return whether it did.
 
     The process may end at any point, so the content is first written under
-    another name. A file that holds only the start of it is what older versions
-    left behind in that case, and is replaced.
+    another name. An empty file is what older versions left behind in that case,
+    and is replaced.
     """
 
     temporary = path.with_name(f".{uuid4().hex}.tmp")
@@ -81,7 +86,7 @@ def _create_whole(path: Path, content: bytes) -> bool:
                 path.open("xb").close()
             except FileExistsError:
                 pass
-        if not _is_cut_short(path.read_bytes(), content):
+        if not _is_unfinished(path.read_bytes(), content):
             return False
         os.replace(temporary, path)
         return True
@@ -278,7 +283,7 @@ class AuditLog:
         log_path = audit_root / f"{key}.md"
 
         header = _log_header(thread_id).encode("utf-8")
-        if log_path.exists() and not _is_cut_short(log_path.read_bytes(), header):
+        if log_path.exists() and not _is_unfinished(log_path.read_bytes(), header):
             raise FileExistsError(f"review audit {key!r} already exists")
         # The log comes last: once it exists, the review can be opened.
         artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -319,7 +324,7 @@ class AuditLog:
             raise incomplete
         log_text = log_path.read_text(encoding="utf-8")
         header = _log_header(thread_id)
-        if _is_cut_short(log_text.encode("utf-8"), header.encode("utf-8")):
+        if _is_unfinished(log_text.encode("utf-8"), header.encode("utf-8")):
             raise incomplete
         if not log_text.startswith(_LOG_HEADER):
             raise ValueError(f"review audit {key!r} has an invalid header")

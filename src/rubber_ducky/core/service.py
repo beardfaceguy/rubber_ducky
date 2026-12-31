@@ -11,6 +11,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, ClassVar
 
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import BaseModel
 
@@ -133,7 +135,9 @@ class ReviewService:
                 self._reconcile_graph(thread_id, history, canonical)
                 break
             except PersistenceConflict:
-                # Another process may have added an event after the journal was read.
+                # Another process may have changed the journal or the checkpoint
+                # meanwhile. Or one ended before the graph waited for the next
+                # event: then it only starts to wait now, and needs a second try.
                 if attempt == _GRAPH_ATTEMPTS:
                     raise
                 time.sleep(0.02 * attempt)
@@ -374,7 +378,7 @@ class ReviewService:
             checkpoint_review = snapshot.values.get("review")
             if checkpoint_review is None:
                 graph.invoke({"request": history.request}, config)
-                checkpoint_review = graph.get_state(config).values["review"]
+                checkpoint_review = _checkpoint_review(graph, config)
 
             applied_events = (
                 len(checkpoint_review.responses)
@@ -397,18 +401,20 @@ class ReviewService:
                 if isinstance(event, HumanDecision):
                     record_human_decision(graph, config, event)
                     continue
-                snapshot = graph.get_state(config)
-                if not (snapshot.next and snapshot.interrupts):
-                    # The process ended after it saved the last event, but before
-                    # the graph waited for the next, and would now ignore it.
-                    graph.invoke(None, config)
                 graph.invoke(Command(resume=event), config)
 
-            final_review = graph.get_state(config).values["review"]
+            final_review = _checkpoint_review(graph, config)
             if final_review != canonical:
                 raise PersistenceConflict(
                     "checkpoint did not converge to canonical journal"
                 )
+
+
+def _checkpoint_review(graph: CompiledStateGraph, config: RunnableConfig) -> ReviewState:
+    review = graph.get_state(config).values.get("review")
+    if review is None:
+        raise PersistenceConflict("another process is still creating the checkpoint")
+    return review
 
 
 def _jsonable(value: object) -> Any:

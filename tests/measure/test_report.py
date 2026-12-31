@@ -280,3 +280,29 @@ def test_the_closure_check_counts_toward_outcomes_and_tokens(tmp_path) -> None:
     assert group["concerns"]["dropped_after_dispute"] == 1
     assert group["concerns"]["unresolved"] == 0
     assert group["tokens"]["input_tokens"]["total"] == 400
+
+
+def test_a_closure_check_that_escalates_leaves_its_open_concern(tmp_path) -> None:
+    service = start(tmp_path)
+    events = (
+        response(raises=("B1", "B2")),
+        rebuttal(B1="ACCEPT", B2="ACCEPT"),
+        response(2, verdict="REVISE"),
+        rebuttal(2, B1="ACCEPT", B2="ACCEPT"),
+        response(3, verdict="REVISE"),
+        rebuttal(3, "CLOSURE-CHECK", B1="ACCEPT", B2="DISPUTE"),
+        ClosureResponse(
+            findings=(
+                {"concern_id": "B1", "reason": "Fixed.", "resolved": True},
+                {"concern_id": "B2", "reason": "Still wrong.", "resolved": False},
+            ),
+            verdict="ESCALATE",
+        ),
+    )
+    for number, event in enumerate(events):
+        service.submit("thread", f"event-{number}", event)
+
+    (group,) = build_report([tmp_path])["groups"]
+
+    assert group["concerns"]["accepted"] == 1
+    assert group["concerns"]["unresolved"] == 1

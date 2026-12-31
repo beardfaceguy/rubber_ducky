@@ -285,5 +285,11 @@ def test_scrubbing_does_not_hold_the_lock(tmp_path, corpus, monkeypatch) -> None
 def test_looking_at_a_finished_review_does_not_collect_it(tmp_path, corpus) -> None:
     escalated(tmp_path)
 
+    approved_plan(tmp_path).submit("plan", "review-1", approval())
+
     assert code_main(["--workspace", str(tmp_path), "status", "thread"]) == 0
+    for mode, thread in (("code", "thread"), ("plan", "plan")):
+        arguments = {"workspace": str(tmp_path), "thread_id": thread}
+        asyncio.run(server.call_tool(f"rubber_ducky_{mode}_status", arguments))
+
     assert entries(corpus) == []

@@ -599,7 +599,7 @@ entry can't be written, the review still succeeds and a warning goes to stderr. 
 reviews and the test reviews of `rubber-ducky-measure` are not collected.
 
 **Privacy.** The file stays on your computer, readable only by your account. With
-`scrub` on, these are replaced before an entry is written:
+`scrub` on, the usual ways to write these are replaced before an entry is written:
 
 - private keys, and keys that start the way a known provider's keys do;
 - passwords in URLs, connection strings and `curl -u`, `Authorization` headers and
@@ -608,9 +608,10 @@ reviews and the test reviews of `rubber-ducky-measure` are not collected.
   `secret`, `token`, `credential`, or a word such as `api`, `access`, `private`,
   `signing` or `encryption` before `key`: `name = "value"` in code, `"name": "value"`
   in JSON, `name: value` in YAML, `NAME=value` in `.env` files, and `--name value`;
+  but not to a name that ends in a word such as `url`, `path`, `type`, `name` or `limit`;
 - email addresses, and the account name in a home folder.
 
-This can't find everything. It leaves these in:
+It looks for patterns, so it can't find everything. For example, these stay in:
 
 - names of people, projects and accounts;
 - secrets that nothing marks as one, for example in a sentence;

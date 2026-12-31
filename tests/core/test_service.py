@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph.state import CompiledStateGraph
 
 from rubber_ducky.core.audit import AuditLog
 from rubber_ducky_protocol.lifecycle import InvalidTransition, ReviewStatus
@@ -566,3 +567,22 @@ def test_status_reads_again_when_another_process_was_faster(
     monkeypatch.setattr(store, "load_history", load_then_lose_the_race)
 
     assert service.status("review-1").status is ReviewStatus.APPROVED
+
+
+def test_a_checkpoint_that_another_process_is_creating_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = CompiledStateGraph.get_state
+    calls = 0
+
+    def not_there_yet(self, config, **kwargs):
+        nonlocal calls
+        calls += 1
+        snapshot = original(self, config, **kwargs)
+        return snapshot._replace(values={}) if calls <= 2 else snapshot
+
+    monkeypatch.setattr(CompiledStateGraph, "get_state", not_there_yet)
+
+    state = CodeReviewService(tmp_path).start("review-1", "slug", make_request())
+
+    assert state.status is ReviewStatus.AWAITING_REVIEW_RESPONSE

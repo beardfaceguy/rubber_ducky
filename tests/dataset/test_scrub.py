@@ -82,7 +82,8 @@ def test_nested_values_are_scrubbed_and_counted() -> None:
     + ["-----BEGIN PRIVATE KEY-----\n+", "aB3d" * 16 + "\n", "aB3d" * 15 + "\n!"]
     + ["-----BEGIN PRIVATE KEY----- ", "/home/", "bearer ", "password='"]
     + ["-secret", "TOKEN-", "my-token-", ".password", "_secret-", "cookie: a="]
-    + ["curl \\\n", ";password=", "--token '", "authorization: basic "],
+    + ["curl \\\n", ";password=", "--token '", "authorization: basic "]
+    + ["--token-", "---password", "tokenA", "c:\\users\\a ", 'cookie: a="b";'],
 )
 def test_long_repetitive_text_is_scrubbed_quickly(piece: str) -> None:
     started = time.process_time()
@@ -478,4 +479,78 @@ def test_a_home_folder_with_a_dot_in_its_name_is_scrubbed(after: str) -> None:
     ],
 )
 def test_text_like_those_forms_stays_as_it_is(text: str) -> None:
+    assert scrub(text) == (text, 0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'tokenValue = "hunter2222xy"',
+        'passwordValue = "hunter2222xy"',
+        'secretValue: "hunter2222xy"',
+        'secretKeyBase = "hunter2222xy"',
+        'apiKeyProd = "hunter2222xy"',
+        'accessKeyId = "hunter2222xy"',
+        'accesstoken="hunter2222xy"',
+        'dbpassword = "hunter2222xy"',
+        "clientsecret: hunter2222xy",
+        "DBPASS=hunter2222xy",
+        'DBPASS="hunter2222xy"',
+        "PGPASS=hunter2222xy",
+        'headers["Cookie"] = "sid=hunter2222xy"',
+        '("Cookie", "sid=hunter2222xy")',
+        '{"Cookie": "sid=hunter2222xy"}',
+        r"{\"Cookie\": \"sid=hunter2222xy\"}",
+        'Cookie: sid="hunter2222xy"',
+        'Cookie: a="b"; sid="hunter2222xy"',
+        'headers["Authorization"] = "hunter2222xy"',
+        'headers["Authorization"] = "hunterhunter"',
+        '("Authorization", "Bearer hunterhunter")',
+        r"{\"Authorization\": \"Bearer hunterhunter\"}",
+        "---password hunter2222xy",
+        '---password="hunter2222xy"',
+        "+--api-key hunter2222xy",
+    ],
+)
+def test_names_and_headers_in_other_forms_go(text: str) -> None:
+    scrubbed, count = scrub(text)
+
+    assert count == 1
+    assert "hunter" not in scrubbed
+    assert scrub(scrubbed) == (scrubbed, 0)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (r"C:\Users\John Smith\x", r"C:\Users\[user]\x"),
+        (r"c:\users\bob\x", r"c:\users\[user]\x"),
+        (r"C:\\Users\\John Smith\\x", r"C:\\Users\\[user]\\x"),
+        (r"in C:\Users\bob", r"in C:\Users\[user]"),
+    ],
+)
+def test_windows_home_folders_go(text: str, expected: str) -> None:
+    assert scrub(text) == (expected, 1)
+    assert scrub(expected) == (expected, 0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'passwordField = "login-form-1"',
+        'tokenType = "bearer-1"',
+        'tokenizer = "cl100k_base"',
+        'passwordless = "enabled1"',
+        'secret_name = "my-secret-1"',
+        "TRESPASS=hunter2222",
+        'def f() -> _AuthToken:\n    """Return a current token."""',
+        '("authorization", "proxy-authorization", "x-amz-content-sha256")',
+        "COMPASS=hunter2222",
+        "f(cookie, token1=abcdefgh)",
+        "GET /users/12345678/tokens",
+        'headers["Authorization"] = f"Bearer {token1}"',
+        'headers["Authorization"] = "SERVICE_TOKEN"',
+    ],
+)
+def test_text_like_those_names_stays_as_it_is(text: str) -> None:
     assert scrub(text) == (text, 0)

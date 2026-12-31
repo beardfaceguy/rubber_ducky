@@ -17,7 +17,9 @@ _Replacement = str | Callable[[re.Match[str]], str]
 _START = r"(?:(?<=\\[nrt])|(?<![\\A-Za-z0-9_]))"
 # Where a name like "config.db-password" starts: not again after each "." or "-",
 # because searching from each of them is slow.
-_NAME_START = rf"(?:(?<=\\[nrt][+-])|(?<![A-Za-z0-9_][.-]){_START})"
+_NAME_START = rf"(?:(?<=\\[nrt][+-])|(?<![A-Za-z0-9_.-][.-]){_START})"
+# The start of "--password", also on a removed diff line.
+_FLAG = r"(?:(?<=\\[nrt])|(?<![\w-])|(?<=(?<![\w-])-))--"
 # Like _START, but a "-" before it counts only as the mark of a removed diff line.
 _KEY_START = r"(?:(?<=\\[nrt])|(?<=\n-)|(?<=\\n-)|(?<=^-)|(?<![\\A-Za-z0-9_-]))"
 
@@ -27,6 +29,7 @@ _NOT_A_SECRET = "".join(
     for ending in (
         *("path", "file", "dir", "url", "uri", "endpoint", "method", "type"),
         *("limit", "count", "length", "size", "ratio", "rate", "budget"),
+        *("name", "field", "label", "hint", "header", "prefix", "placeholder"),
     )
 )
 # "max_tokens: 4096" is an amount.
@@ -38,18 +41,21 @@ _KEY_KINDS = (
     r"(?:api|private|access|provider|secret|encryption|signing|master|ssh|hmac|jwt"
     r"|license|webhook|deploy|account|shared)"
 )
-# clientSecret, DB_PASSWORD, x-api-key, API_KEY2, token, _password
+# DB_PASS, smtppass
+_PASS = "(?<!by)(?<!com)(?<!tres)(?<!sur)(?<!over)(?<!under)pass"
+# clientSecret, DB_PASSWORD, x-api-key, API_KEY2, accessKeyId, _password
 _SECRET_NAME = (
-    r"_{0,3}(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,100}?(?:[_.-]|(?-i:(?<=[a-z0-9])(?=[A-Z]))))?"
+    r"_{0,3}(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,100}?)?"
     rf"(?:{_KEY_KINDS}[_-]?keys?|secrets?|passwords?|passwd|passphrases?"
-    rf"|token{_NOT_AN_AMOUNT}|credentials?|(?:pass|pwd)(?![A-Za-z_-]))\d{{0,3}}(?:[_-][A-Za-z0-9_-]{{0,60}})?"
-    + _NOT_A_SECRET
+    rf"|token{_NOT_AN_AMOUNT}|credentials?|{_PASS}(?![A-Za-z_-])|pwd(?![A-Za-z_-]))"
+    r"\d{0,3}(?:[_-][A-Za-z0-9_-]{0,60}"
+    r"|(?-i:(?<=[a-z0-9])[A-Z][A-Za-z0-9_-]{0,60}))?" + _NOT_A_SECRET
 )
 # Environment variables: DB_PASSWORD, PGPASSWORD, API_KEY2
 _ENV_NAME = (
     r"[A-Z0-9_]{0,60}(?:SECRETS?|PASSWORDS?|PASSWD|PASSPHRASES?|CREDENTIALS?"
     rf"|TOKEN{_NOT_AN_AMOUNT.replace('s', 'S', 1).replace(')s?', ')S?')}"
-    r"|(?<![A-Z0-9])PASS(?![A-Z_])|(?<=_)PWD(?![A-Z_])"
+    rf"|{_PASS.upper()}(?![A-Z_])|(?<=[A-Z0-9_])(?<!OLD)PWD(?![A-Z_])"
     rf"|{_KEY_KINDS.upper()}_?KEYS?)\d{{0,3}}(?:_[A-Z0-9_]{{0,60}})?"
 ) + _NOT_A_SECRET.upper()
 # SSH_KEY and KEY, which are often not secret: PRIMARY_KEY, SORT_KEY
@@ -61,6 +67,14 @@ _TYPE = (
 )
 _VALUE = r"[^\s\"'\\,;&#()\[\]{}<>$`]"
 _VALUE_END = r"(?=[\s\"'\\,;&#]|$)"
+
+# Between a header and its value: `Cookie: `, `"Cookie": "`, `["Cookie"] = "`,
+# `("Cookie", "`. The value's own quote is not included.
+_TO_VALUE = r"(?:(?:\\?[\"'])?\]?\s{0,5}[:=]\s{0,5}|\\?[\"']\s{0,5},\s{0,5})"
+# In a list of header names, such as "authorization", "x-amz-content-sha256".
+_HEADER_NAME = r"(?-i:[a-z]{1,30}(?:-[a-z0-9]{1,30}){1,6}\\?[\"'])"
+_COOKIE_VALUE = r"[^\s\"'\\,;(){}<>\[\]]"
+_QUOTED_COOKIE = r"\\?\"[^\"\\\n]{0,200}\\?\""
 
 _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # Lines of a private key whose first line is elsewhere.
@@ -83,32 +97,35 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         ),
         r"\1[secret]",
     ),
-    # Cookie: name=value; name=value
+    # Cookie: name=value; name="value"
     (
         re.compile(
-            r"(?i)\b((?:set-)?cookie[\"']?\s{0,5}:\s{0,5}[\"']?)"
+            rf"(?i)\b((?:set-)?cookie{_TO_VALUE}(?:\\?[\"'])?)(?!{_TYPE}=)"
             # One of the values has to be long enough for a secret.
-            rf"(?!{_TYPE}=)(?=[^\n\"'\\(){{}}<>\[\]]{{0,1000}}"
-            r"=[^\s\"'\\,;(){}<>\[\]]{6})"
-            r"[\w.-]{1,60}=[^\s\"'\\,;(){}<>\[\]]{0,4000}+"
-            r"(?:;\s?[\w.-]{1,60}+(?:=[^\s\"'\\,;(){}<>\[\]]{0,4000}+)?){0,50}+"
+            rf"(?=(?:[^\n\"'\\(){{}}<>\[\]]|={_QUOTED_COOKIE}){{0,500}}"
+            rf"=(?:\\?\")?{_COOKIE_VALUE}{{6}})"
+            rf"[\w.-]{{1,60}}=(?:{_QUOTED_COOKIE}|{_COOKIE_VALUE}{{0,4000}}+)"
+            rf"(?:;\s?[\w.-]{{1,60}}+"
+            rf"(?:=(?:{_QUOTED_COOKIE}|{_COOKIE_VALUE}{{0,4000}}+))?){{0,50}}+"
         ),
         r"\1[secret]",
     ),
-    # Authorization: Bearer ...
+    # Authorization: Bearer ... and "Authorization": "..."
     (
         re.compile(
-            r"(?i)\b(authorization[\"']?\s{0,5}[:=]\s{0,5}[\"']?"
-            rf"(?:basic|bearer|token|apikey)\s{{1,5}})(?!{_VARIABLE}{_VALUE_END})"
-            r"[A-Za-z0-9._~+/=-]{8,}+"
+            rf"(?i)\b(authorization{_TO_VALUE}(?:"
+            r"(?:\\?[\"'])?(?:basic|bearer|token|apikey)\s{1,5}"
+            r"|\\?[\"'](?=[A-Za-z0-9._~+/=-]{8,4000}\\?[\"'])))"
+            rf"(?!{_VARIABLE}{_VALUE_END}|{_HEADER_NAME})[A-Za-z0-9._~+/=-]{{8,}}+"
         ),
         r"\1[secret]",
     ),
     # The same with another scheme or without the header's name: it needs a digit.
     (
         re.compile(
-            r"(?i)\b(authorization[\"']?\s{0,5}[:=]\s{0,5}[\"']?(?:[a-z]{1,20}\s{1,5})?"
+            rf"(?i)\b(authorization{_TO_VALUE}(?:\\?[\"'])?(?:[a-z]{{1,20}}\s{{1,5}})?"
             r"|(?:bearer|basic)\s{1,5})"
+            rf"(?!{_VARIABLE}{_VALUE_END}|{_HEADER_NAME})"
             r"(?=[A-Za-z0-9._~+/-]{0,200}[0-9=])[A-Za-z0-9._~+/=-]{8,}+"
         ),
         r"\1[secret]",
@@ -132,7 +149,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # --password hunter2222, --api-key=...
     (
         re.compile(
-            rf"(?i)((?<![\w-])--{_SECRET_NAME}(?:=|[ \t]{{1,5}}))"
+            rf"(?i)({_FLAG}{_SECRET_NAME}(?:=|[ \t]{{1,5}}))"
             rf"(?!{_VARIABLE}{_VALUE_END}|[\d_.]{{1,80}}{_VALUE_END}"
             r"|[a-z][a-z0-9+.-]{0,20}://)"
             r"(?=[^\s\"'`\\]{0,200}\d)[^\s\"'`\\$<\[{(-][^\s\"'`\\]{5,500}+"
@@ -179,8 +196,10 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         re.compile(
             rf"(?i)((?:{_NAME_START}{_SECRET_NAME}(?:\\?[\"'])?\]?"
             r"(?:\s{0,5}:\s{0,5}[a-z_][\w.|\[\] ]{0,40}(?==))?"
-            r"\s{0,20}(?:=>|:=|=|:|\|\||\?\?)\s{0,20}"
-            rf"|(?<![\w-])--{_SECRET_NAME}[ \t]{{1,5}}"
+            r"\s{0,20}(?:=>|:=|=|:|\|\||\?\?)"
+            # Not the docstring of a function that returns a token.
+            r"(?!\s{0,20}\n\s{0,20}(?:\"\"\"|\'\'\'))\s{0,20}"
+            rf"|{_FLAG}{_SECRET_NAME}(?:[ \t]{{0,5}}=[ \t]{{0,5}}|[ \t]{{1,5}})"
             rf"|(?:setenv|putenv|setdefault|setitem|header|getenv|get)\(\s{{0,20}}\\?[\"']"
             rf"{_SECRET_NAME}\\?[\"']\s{{0,5}},\s{{0,20}})[bfru]{{0,2}})"
             r"(\"\"\"|\'\'\'|\\?[\"']|`)"
@@ -243,10 +262,17 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         ),
         "[email]",
     ),
+    # A Windows account name can hold spaces.
+    (
+        re.compile(
+            r"([A-Za-z]:\\{1,4}(?i:Users)\\{1,4})(?!\[)[^\\/\"'`:,;)<>\n]{1,60}(?=\\)"
+        ),
+        r"\1[user]",
+    ),
     # The account name in a home folder, but not /home/index.html.
     (
         re.compile(
-            r"((?:/home|/Users)/|[A-Za-z]:\\{1,4}Users\\{1,4})"
+            r"((?:/home|/Users)/|[A-Za-z]:\\{1,4}(?i:Users)\\{1,4})"
             r"(?!\[|[\w-]{1,60}\.(?:html?|php|js|ts|[jt]sx|vue|css|py|md|json|txt|svg"
             r"|png|jpg)(?:[\"'\s),]|$))[^\s/\\\"'`:,;)<>]{1,100}+"
         ),
