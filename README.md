@@ -100,7 +100,7 @@ The application's published metadata installs the protocol from one exact commit
 Versions 0.3.0 and older take it from the `main` branch instead, so reinstalling one can bring in a newer protocol.
 In development, the `uv` workspace override uses `packages/rubber-ducky-protocol` from the same checkout instead.
 
-`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr` and `rubber-ducky-mcp` accept it.
+`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr`, `rubber-ducky-measure` and `rubber-ducky-mcp` accept it.
 
 #### Changing the protocol
 
@@ -392,6 +392,158 @@ The counts are stored with the review event and in the audit log. Repeating an e
 ID (with `rubber-ducky-plan review` or a `generate` tool) returns the stored counts;
 they are all `null` for reviews made before 0.2.0. `calls` is `null` for those, and for
 reviews made before 0.4.0 with more than one model call.
+
+Since 0.5.0, the counts of a review that failed after calling the model are stored too,
+in a table of their own. `rubber-ducky-measure report` includes them.
+
+### Measuring reviews
+
+`rubber-ducky-measure report` shows how the concerns of past reviews ended and how many
+tokens the reviews used. It calls no model and changes nothing.
+
+```bash
+rubber-ducky-measure report --workspace /path/to/project --format text
+```
+
+Repeat `--workspace` to add up several projects. Without `--format text` it prints JSON.
+Code and plan reviews are reported apart, and so is each reviewer model. ADR reviews are
+left out.
+
+Each blocking concern is counted once, for the model that raised it:
+
+| Outcome | Meaning |
+| --- | --- |
+| accepted | The worker's last answer was ACCEPT |
+| dropped after a dispute | The last answer was DISPUTE, then the reviewer resolved it |
+| dropped after an explanation | The last answer was CLARIFY, then the reviewer resolved it |
+| unresolved | Answered, not accepted, and still open |
+| unanswered | The worker never answered it |
+
+The two "dropped" rows together are **possible** false alarms. A reviewer can also drop a
+concern that was right, so they are not proof of a mistake. The report also can't show
+bugs that the reviewer missed.
+
+Tokens are given per review, as the median and the total. A review with an unknown count
+is left out of that count and listed under `unknown`, so with many unknowns the total is
+too low. Attempts that failed are included since 0.5.0; older ones were never stored.
+
+### Testing a reviewer model on known bugs
+
+`rubber-ducky-measure run` has a model review real past changes whose bugs are known, so
+that you can see how many bugs it catches, how often it is wrong, and how many tokens it
+takes. Use it to compare reviewer models. **It costs money**, and it sends the changes to
+both the reviewer's and the matcher's provider.
+
+#### The cases
+
+Cases are files that you collect yourself. Keep them, and the results, outside this
+repository: it is public, and they contain the reviewed code.
+
+```text
+cases/
+  case-set.toml          name = "example" and version = 1
+  first-item/            one folder per case: lowercase words joined by hyphens
+    case.toml
+    request.json         the review request, as for rubber-ducky-code start
+```
+
+```toml
+# case.toml
+group = "escaped"
+source = "example 1a2b3c4"
+checked_by = "owner"
+checked_on = 2026-12-30
+
+[[bugs]]
+id = "empty-list"
+description = "Returns the first item of an empty list, so it raises IndexError."
+file = "src/example.py"
+function = "first"
+proof = "fixed by 5d6e7f8"
+```
+
+The group says where the case comes from:
+
+| Group | A change |
+| --- | --- |
+| `escaped` | whose bug got past review and was fixed later |
+| `caught` | whose bug a reviewer found at the time; this favours that reviewer |
+| `clean` | with no known bug, and with `merged_on` at least 14 days before `checked_on` |
+
+A fair case follows these rules. The command can only check the diff's size, so a person
+has to check the rest and then fill in `checked_by` and `checked_on`:
+
+- The request describes the change as its author would have before the bug was known.
+- The bug can be seen from the request alone, and it is wrong behaviour, not style.
+- The diff has at most 80,000 characters.
+- No later fix changed the lines of a `clean` change.
+
+```bash
+rubber-ducky-measure check-cases --cases ~/cases
+```
+
+This reports every mistake in the files, the cases nobody has checked, and the requests
+with `known_concerns`, which could give the bug away.
+
+#### A run
+
+```bash
+rubber-ducky-measure run --cases ~/cases --results ~/results/model-a \
+  --provider openai --model MODEL --api-key-env OPENAI_API_KEY \
+  --option 'max_tokens=16000' \
+  --matcher-provider anthropic --matcher-model OTHER_MODEL \
+  --matcher-api-key-env ANTHROPIC_API_KEY
+```
+
+This only prints an estimate of the tokens. Add `--yes` to make the calls.
+
+- Every case is reviewed three times; change that with `--repeat`.
+- The reviewer settings in `config.json` are not used, because the models are named here.
+  Give options such as `base_url` with `--option` and `--matcher-option`.
+- `--api-key-env` and `--matcher-api-key-env` name the environment variables that hold the
+  keys. When the two models have different providers or addresses, one key is only sent to
+  both if you name it in both options.
+- Run the same command again to continue an interrupted run. Saved reviews, failed ones
+  included, are not repeated.
+- A failure that isn't about the answer, such as a refused connection, is only saved once
+  the model answers again. After three in a row, or if the run ends with one, the run stops
+  as unfinished, and continuing tries those reviews again.
+- The tokens of a review that was interrupted or tried again are not in the results.
+
+The matcher is a second model that decides which known bug, if any, each concern describes.
+Use the same one for every model you compare, and preferably not one of those models.
+Check its decisions, starting with the ones it couldn't make:
+
+```bash
+rubber-ducky-measure judgements --results ~/results/model-a --unchecked
+rubber-ducky-measure rule --results ~/results/model-a 12 --bug empty-list
+```
+
+Instead of `--bug`, use `--real` for a concern that is right but about a bug the case
+doesn't list, or `--false-alarm`. Your ruling always wins over the matcher.
+
+#### The numbers
+
+```bash
+rubber-ducky-measure results --results ~/results/model-a --results ~/results/model-b \
+  --format text
+```
+
+- **Bugs caught**: known bugs that a blocking concern describes. A bug that only a
+  suggestion describes is counted apart, as "only mentioned". A failed review misses its
+  bugs.
+- **False alarms**: blocking concerns on `clean` changes that nobody has ruled real. The
+  number that a person confirmed is shown beside it.
+- **Extra concerns**: blocking concerns on the other cases that match no known bug. They
+  may be right, so they are not counted as false alarms until you rule on them.
+- **Tokens per review**: including retries and failed reviews. The matcher's tokens are
+  shown apart.
+
+The 95% range shows how much a number could change with other cases like these. When the
+ranges of two runs overlap, the difference may be chance. With about 20 bugs, only large
+differences show. No range is given when there are too few cases or they all agree; that
+does not make the number certain. Runs are only compared when they used the same cases,
+repeat count and matcher.
 
 ### Going back to an older version
 

@@ -142,7 +142,7 @@ def _require_answers_to_open_concerns(
         )
 
 
-def _validation_diagnostic(error: ValidationError) -> str:
+def validation_diagnostic(error: ValidationError) -> str:
     """Keep schema failure evidence without persisting model-provided values."""
 
     entries = []
@@ -306,7 +306,7 @@ class ReviewerAdapter:
                 apply_event(state, response)
                 _require_answers_to_open_concerns(state, response)
             except ValidationError as error:
-                diagnostics.append(_validation_diagnostic(error))
+                diagnostics.append(validation_diagnostic(error))
                 if attempt == self.max_validation_attempts:
                     self._report_rejection(raw_response, attempt, diagnostics)
                     raise

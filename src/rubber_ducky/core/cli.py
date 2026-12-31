@@ -106,10 +106,10 @@ def _with_usage(
 
 def _emit_error(error: Exception, usage_recorder: UsageRecorder) -> None:
     payload = {"ok": False, "error": str(error), "error_type": type(error).__name__}
-    _emit(_with_usage(payload, usage_recorder), stream=sys.stderr)
+    emit(_with_usage(payload, usage_recorder), stream=sys.stderr)
 
 
-def _parse_options(values: list[str]) -> dict[str, Any]:
+def parse_options(values: list[str]) -> dict[str, Any]:
     options: dict[str, Any] = {}
     for value in values:
         key, separator, raw_value = value.partition("=")
@@ -122,7 +122,7 @@ def _parse_options(values: list[str]) -> dict[str, Any]:
     return options
 
 
-def _emit(payload: dict[str, Any], *, stream: TextIO | None = None) -> None:
+def emit(payload: dict[str, Any], *, stream: TextIO | None = None) -> None:
     output = sys.stdout if stream is None else stream
     output.write(json.dumps(payload, sort_keys=True) + "\n")
 
@@ -159,7 +159,7 @@ def build_main(
                     provider=arguments.provider,
                     model=arguments.model,
                     api_key_env=arguments.api_key_env,
-                    options=_parse_options(arguments.option),
+                    options=parse_options(arguments.option),
                 )
                 state = service.generate_review(
                     arguments.thread_id,
@@ -175,7 +175,7 @@ def build_main(
                 }[arguments.command]
                 event = _read_model(arguments.input, model)
                 state = service.submit(arguments.thread_id, arguments.event_id, event)
-            _emit(_with_usage(_result(arguments.thread_id, state), usage_recorder))
+            emit(_with_usage(_result(arguments.thread_id, state), usage_recorder))
             return 0
         except ReviewNotFound as error:
             _emit_error(error, usage_recorder)

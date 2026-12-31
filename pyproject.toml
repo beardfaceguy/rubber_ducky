@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rubber-ducky"
-version = "0.4.1"
+version = "0.6.0"
 description = "Deterministic protocol engine for agent-to-agent code and plan review"
 requires-python = ">=3.12"
 license = "MIT"
@@ -27,6 +27,7 @@ rubber-ducky-plan = "rubber_ducky.plan.cli:run"
 rubber-ducky-plan-mcp = "rubber_ducky.plan.mcp_server:run"
 rubber-ducky-adr = "rubber_ducky.adr.cli:run"
 rubber-ducky-adr-mcp = "rubber_ducky.adr.mcp_server:run"
+rubber-ducky-measure = "rubber_ducky.measure.cli:run"
 rubber-ducky-mcp = "rubber_ducky.mcp_server:run"
 
 [project.optional-dependencies]

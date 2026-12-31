@@ -10,6 +10,7 @@ import pytest
 from rubber_ducky.adr.cli import main as adr_main
 from rubber_ducky.code.cli import main as code_main
 from rubber_ducky.mcp_server import run as mcp_run
+from rubber_ducky.measure.cli import main as measure_main
 from rubber_ducky.plan.cli import main as plan_main
 
 ROOT = Path(__file__).parents[1]
@@ -26,6 +27,7 @@ def project() -> dict:
         ("rubber-ducky-code", code_main),
         ("rubber-ducky-plan", plan_main),
         ("rubber-ducky-adr", adr_main),
+        ("rubber-ducky-measure", measure_main),
         ("rubber-ducky-mcp", mcp_run),
     ],
 )
