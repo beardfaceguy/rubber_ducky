@@ -60,6 +60,12 @@ def test_export_leaves_an_old_journal_as_it_is(tmp_path: Path, capsys) -> None:
 
     assert code == 0
     assert sha256(database.read_bytes()).hexdigest() == before
+    # An upgrade could still wait in the write-ahead log beside the file.
+    with sqlite3.connect(database) as connection:
+        for table in ("reviews", "review_events"):
+            columns = connection.execute(f"PRAGMA table_info({table})").fetchall()
+            assert "created_at" not in {column[1] for column in columns}
+    connection.close()
     assert json.loads(output.read_text())["timing"] == {
         "started_at": None,
         "total_seconds": None,
@@ -167,3 +173,13 @@ def test_a_failed_export_leaves_no_partial_file(tmp_path, capsys, monkeypatch) -
 
     assert (code, result["error"]) == (2, "disk full")
     assert not output.exists()
+
+
+def test_a_home_folder_that_does_not_exist_is_reported(capsys, monkeypatch) -> None:
+    monkeypatch.setenv("RUBBER_DUCKY_DATASET_PATH", "~no-such-account/x.jsonl")
+
+    code, result = run(capsys, "settings")
+
+    assert code == 2
+    assert result["ok"] is False
+    assert "corpus_path" in result["error"]

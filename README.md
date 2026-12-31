@@ -60,8 +60,9 @@ uv tool install --editable '.[anthropic,openai,openrouter]'
 command -v rubber-ducky-mcp
 ```
 
-This installs seven executables: the `rubber-ducky-code`, `rubber-ducky-plan`,
-and `rubber-ducky-adr` CLIs, and four MCP servers — `rubber-ducky-mcp` (all
+This installs nine executables: the `rubber-ducky-code`, `rubber-ducky-plan`,
+`rubber-ducky-adr`, `rubber-ducky-measure` and `rubber-ducky-dataset` CLIs, and four
+MCP servers — `rubber-ducky-mcp` (all
 toolsets), `rubber-ducky-code-mcp`, `rubber-ducky-plan-mcp`, and
 `rubber-ducky-adr-mcp`. The final command prints the
 absolute path used in the MCP client configuration below. Install only the
@@ -103,7 +104,7 @@ The application's published metadata installs the protocol from one exact commit
 Versions 0.3.0 and older take it from the `main` branch instead, so reinstalling one can bring in a newer protocol.
 In development, the `uv` workspace override uses `packages/rubber-ducky-protocol` from the same checkout instead.
 
-`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr`, `rubber-ducky-measure` and `rubber-ducky-mcp` accept it.
+`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr`, `rubber-ducky-measure`, `rubber-ducky-dataset` and `rubber-ducky-mcp` accept it.
 
 #### Changing the protocol
 
@@ -174,6 +175,10 @@ rubber-ducky-code --workspace /path/to/project respond-closure THREAD EVENT --in
 rubber-ducky-code --workspace /path/to/project resume THREAD EVENT --input summary.json
 rubber-ducky-code --workspace /path/to/project resolve THREAD EVENT --input decision.json
 ```
+
+`review` asks the configured model for the reviewer's next message: a numbered
+response, or the closure check after a rebuttal that requested CLOSURE-CHECK. Use
+`respond` and `respond-closure` only for what another reviewer wrote.
 
 `resolve` records what you decided about an escalated review, which ends it as
 `resolved`. ADR reviews have no such step. The input is:
@@ -619,7 +624,8 @@ It looks for patterns, so it can't find everything. For example, these stay in:
 - values that look like something else: a variable (`"DB_PASSWORD"`, `$password`), a
   file path, or a placeholder in brackets;
 - values without quotes that look like a word, a number or a name, such as
-  `password: letters`, `password: 12345678` or `password: my_pass_123`.
+  `password: letters`, `password: 12345678` or `password: my_pass_123`. Random letters
+  without a digit count as a word.
 
 Sometimes harmless text is replaced too.
 `payload: hash` leaves out the code itself, but not what the messages say about it.
@@ -773,7 +779,7 @@ Add this to the `mcpServers` object in
 }
 ```
 
-Restart clients that were already running, then verify that all seventeen
+Restart clients that were already running, then verify that all 22
 `rubber_ducky_code_*`, `rubber_ducky_plan_*`, and `rubber_ducky_adr_*` tools are available. A quick end-to-end
 check should start a review in a disposable workspace, generate a reviewer
 response, and query its status.

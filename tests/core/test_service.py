@@ -586,3 +586,36 @@ def test_a_checkpoint_that_another_process_is_creating_is_read_again(
     state = CodeReviewService(tmp_path).start("review-1", "slug", make_request())
 
     assert state.status is ReviewStatus.AWAITING_REVIEW_RESPONSE
+
+
+@pytest.mark.parametrize("bad", ["review 1", "-1", "a\nb", "é", ""])
+def test_an_id_that_the_audit_log_refuses_is_not_stored(tmp_path: Path, bad: str) -> None:
+    service = CodeReviewService(tmp_path)
+    approval = ReviewResponse(round=1, position="AGREE", verdict="APPROVE")
+
+    with pytest.raises(ValueError, match="thread ID"):
+        service.start(bad, "slug", make_request())
+    with pytest.raises(ReviewNotFound):
+        service.status(bad or "none")
+
+    service.start("review-1", "slug", make_request())
+    with pytest.raises(ValueError, match="event ID"):
+        service.submit("review-1", bad, approval)
+    assert service.status("review-1").status is ReviewStatus.AWAITING_REVIEW_RESPONSE
+
+
+def test_a_wrong_event_id_is_refused_before_the_model_is_called(tmp_path: Path) -> None:
+    service = CodeReviewService(tmp_path)
+    service.start("review-1", "slug", make_request())
+
+    class NoModel:
+        def create(self, *_args, **_kwargs):
+            raise AssertionError("the model was prepared")
+
+    with pytest.raises(ValueError, match="event ID"):
+        service.generate_review(
+            "review-1",
+            "review 1",
+            ReviewerModelConfig(provider="local", model="reviewer-1"),
+            factory=NoModel(),
+        )

@@ -48,6 +48,14 @@ def _validate_component(value: str, pattern: re.Pattern[str], name: str) -> str:
     return value
 
 
+def check_identifiers(thread_id: str, event_id: str | None = None) -> None:
+    """Refuse IDs that can't go into a log, before anything is stored."""
+
+    _validate_component(thread_id, _EVENT_ID_PATTERN, "thread ID")
+    if event_id is not None:
+        _validate_component(event_id, _EVENT_ID_PATTERN, "event ID")
+
+
 class AuditIdentityConflict(ValueError):
     """Raised when a log path belongs to a different review thread."""
 

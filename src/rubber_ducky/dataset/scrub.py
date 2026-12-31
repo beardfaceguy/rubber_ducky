@@ -10,7 +10,8 @@ from typing import Any
 
 _Replacement = str | Callable[[re.Match[str]], str]
 
-# Every repetition below is limited or possessive, and no two that follow each
+# A secret can be long, so its length has no limit: a limit would leave the rest in.
+# Every other repetition below is limited or possessive, and no two that follow each
 # other can match the same text. Without that, a search can take minutes.
 
 # Where a word starts; in escaped text the "n" of "\n" is not part of the word.
@@ -19,7 +20,7 @@ _START = r"(?:(?<=\\[nrt])|(?<![\\A-Za-z0-9_]))"
 # because searching from each of them is slow.
 _NAME_START = rf"(?:(?<=\\[nrt][+-])|(?<![A-Za-z0-9_.-][.-]){_START})"
 # The start of "--password", also on a removed diff line.
-_FLAG = r"(?:(?<=\\[nrt])|(?<![\w-])|(?<=(?<![\w-])-))--"
+_FLAG = r"(?:(?<=\\[nrt])|(?<![\w.-])|(?<=(?<![\w.-])-))--"
 # Like _START, but a "-" before it counts only as the mark of a removed diff line.
 _KEY_START = r"(?:(?<=\\[nrt])|(?<=\n-)|(?<=\\n-)|(?<=^-)|(?<![\\A-Za-z0-9_-]))"
 
@@ -68,13 +69,20 @@ _TYPE = (
 _VALUE = r"[^\s\"'\\,;&#()\[\]{}<>$`]"
 _VALUE_END = r"(?=[\s\"'\\,;&#]|$)"
 
+
+def _unquoted(least: int) -> str:
+    """A value without quotes. From 500 characters on, it can't be code."""
+
+    return rf"(?:{_VALUE}{{500}}{_VALUE}*+|{_VALUE}{{{least},499}}+{_VALUE_END})"
+
+
 # Between a header and its value: `Cookie: `, `"Cookie": "`, `["Cookie"] = "`,
 # `("Cookie", "`. The value's own quote is not included.
 _TO_VALUE = r"(?:(?:\\?[\"'])?\]?\s{0,5}[:=]\s{0,5}|\\?[\"']\s{0,5},\s{0,5})"
 # In a list of header names, such as "authorization", "x-amz-content-sha256".
 _HEADER_NAME = r"(?-i:[a-z]{1,30}(?:-[a-z0-9]{1,30}){1,6}\\?[\"'])"
 _COOKIE_VALUE = r"[^\s\"'\\,;(){}<>\[\]]"
-_QUOTED_COOKIE = r"\\?\"[^\"\\\n]{0,200}\\?\""
+_QUOTED_COOKIE = r"\\?\"[^\"\\\n]*+\\?\""
 
 _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # Lines of a private key whose first line is elsewhere.
@@ -87,13 +95,15 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     ),
     # user:password@host in a URL, but not a port before a path with an "@".
     (
-        re.compile(r"(?<=://)[^\s/:@\"'<>]{0,100}:(?!\d{1,5}/)[^\s@\"'<>]{1,200}(?=@)"),
+        re.compile(
+            r"(?<=://)[^\s/:@\"'<>]*+:(?!\d{1,5}/)(?:(?!://)[^\s@\"'<>])++(?=@)"
+        ),
         "[credentials]",
     ),
     (
         re.compile(
             r"(?i)(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)"
-            r"[A-Za-z0-9/_-]{16,200}+"
+            r"[A-Za-z0-9/_-]{16,}+"
         ),
         r"\1[secret]",
     ),
@@ -104,9 +114,9 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             # One of the values has to be long enough for a secret.
             rf"(?=(?:[^\n\"'\\(){{}}<>\[\]]|={_QUOTED_COOKIE}){{0,500}}"
             rf"=(?:\\?\")?{_COOKIE_VALUE}{{6}})"
-            rf"[\w.-]{{1,60}}=(?:{_QUOTED_COOKIE}|{_COOKIE_VALUE}{{0,4000}}+)"
+            rf"[\w.-]{{1,60}}=(?:{_QUOTED_COOKIE}|{_COOKIE_VALUE}*+)"
             rf"(?:;\s?[\w.-]{{1,60}}+"
-            rf"(?:=(?:{_QUOTED_COOKIE}|{_COOKIE_VALUE}{{0,4000}}+))?){{0,50}}+"
+            rf"(?:=(?:{_QUOTED_COOKIE}|{_COOKIE_VALUE}*+))?)*+"
         ),
         r"\1[secret]",
     ),
@@ -115,7 +125,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         re.compile(
             rf"(?i)\b(authorization{_TO_VALUE}(?:"
             r"(?:\\?[\"'])?(?:basic|bearer|token|apikey)\s{1,5}"
-            r"|\\?[\"'](?=[A-Za-z0-9._~+/=-]{8,4000}\\?[\"'])))"
+            r"|\\?[\"'](?=[A-Za-z0-9._~+/=-]{8,}+\\?[\"'])))"
             rf"(?!{_VARIABLE}{_VALUE_END}|{_HEADER_NAME})[A-Za-z0-9._~+/=-]{{8,}}+"
         ),
         r"\1[secret]",
@@ -152,7 +162,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             rf"(?i)({_FLAG}{_SECRET_NAME}(?:=|[ \t]{{1,5}}))"
             rf"(?!{_VARIABLE}{_VALUE_END}|[\d_.]{{1,80}}{_VALUE_END}"
             r"|[a-z][a-z0-9+.-]{0,20}://)"
-            r"(?=[^\s\"'`\\]{0,200}\d)[^\s\"'`\\$<\[{(-][^\s\"'`\\]{5,500}+"
+            r"(?=[^\s\"'`\\]{0,200}\d)[^\s\"'`\\$<\[{(-][^\s\"'`\\]{5,}+"
         ),
         r"\1[secret]",
     ),
@@ -161,7 +171,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         re.compile(
             r"(\bcurl\b(?:[^\\\n]|\\\n|\\){0,300}?\s(?:-u|--user)[ =]{0,3}[\"']?"
             r"[^\s:\"'$]{1,60}:)"
-            r"[^\s\"'`\\$\[][^\s\"'`\\]{3,200}+"
+            r"[^\s\"'`\\$\[][^\s\"'`\\]{3,}+"
         ),
         r"\1[secret]",
     ),
@@ -176,7 +186,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             rf"|(?:/[\w.-]{{1,60}}){{2,9}}{_VALUE_END}"
             r"|[\w.?!]{0,80}[(\[]|[\w.?!]{1,80}(?:[,;]|\\n|\s|$))"
             r"(?=[^\s\"'`\\]{0,200}[\d$@%^*])"
-            r"[^\s\"'`\\]{8,500}+(?=[ \t]{0,5}(?:$|\r|\\n|\\r)|[ \t]{1,5}#)"
+            r"[^\s\"'`\\]{8,}+(?=[ \t]{0,5}(?:$|\r|\\n|\\r)|[ \t]{1,5}#)"
         ),
         r"\1[secret]",
     ),
@@ -185,7 +195,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         re.compile(
             rf"(?m)(^[+\- ]?(?:export )?{_ENV_NAME}=)"
             rf"(?![\"'\[$]|(?:{_VARIABLE}|{_TYPE}){_VALUE_END})"
-            r"(?:(?!\\[nrt])[^\s;]){6,500}+(?=\s|\\[nrt]|;|$)"
+            r"(?:(?!\\[nrt])[^\s;]){6,}+(?=\s|\\[nrt]|;|$)"
         ),
         r"\1[secret]",
     ),
@@ -210,13 +220,13 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             r"|\$[a-z_]\w{0,60}\2|(?:include|same-origin)\2|~/|(?:/[\w.-]{1,60}){2,9}\2"
             # In `...` it needs a digit, and no part that is filled in.
             r"|(?<=`)(?:[^`\d\n]{0,4000}`|[^`\n]{0,300}\$\{))"
-            r"(?:(?!\2)(?:\\[^\n]|[^\\\n])){6,4000}+\2"
+            r"(?:(?!\2)(?:\\[^\n]|[^\\\n])){6,}+\2"
         ),
         r"\1\2[secret]\2",
     ),
     # ?api_key=... in a URL
     (
-        re.compile(rf"(?i)([?&]{_SECRET_NAME}=)[^\s&\"'#\[{{$\\]{{6,4000}}+"),
+        re.compile(rf"(?i)([?&]{_SECRET_NAME}=)[^\s&\"'#\[{{$\\]{{6,}}+"),
         r"\1[secret]",
     ),
     # Server=...;Password=...; in a connection string
@@ -224,7 +234,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         re.compile(
             r"(?i)([;\"'] ?(?:password|pwd|accountkey|sharedaccesskey)=)"
             r"(?![{\[<]|\$[\w{(]|[\w.]{1,80}\([^;]{0,200}\)(?:;|$))"
-            r"[^;\s\"']{4,200}+(?=[;\"'\s]|$)"
+            r"[^;\s\"']{4,}+(?=[;\"'\s]|$)"
         ),
         r"\1[secret]",
     ),
@@ -234,7 +244,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         re.compile(
             rf"({_START}{_ENV_NAME}(?:=|:[ \t]{{1,5}}(?![a-z_][\w.]{{0,80}},)))"
             rf"(?!(?:{_VARIABLE}|{_TYPE}){_VALUE_END}|[\w.]{{1,80}}\s{{1,3}}=|=)"
-            rf"{_VALUE}{{6,500}}+{_VALUE_END}"
+            + _unquoted(6)
         ),
         r"\1[secret]",
     ),
@@ -249,8 +259,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             rf"|(?:/[\w.-]{{1,60}}){{2,9}}{_VALUE_END}"
             rf"|[a-z_]\w{{0,60}}(?:\.[a-z_]\w{{0,60}}){{1,9}}{_VALUE_END}"
             rf"|(?-i:[a-z]{{1,60}}(?:_[a-z0-9]{{1,60}}){{1,9}}){_VALUE_END})"
-            r"(?=[^\s\"'\\,;&#()\[\]{}<>$`]{0,200}\d)"
-            rf"{_VALUE}{{8,500}}+{_VALUE_END}"
+            r"(?=[^\s\"'\\,;&#()\[\]{}<>$`]{0,200}\d)" + _unquoted(8)
         ),
         r"\1[secret]",
     ),

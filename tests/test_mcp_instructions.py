@@ -1,4 +1,6 @@
 import asyncio
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -87,3 +89,14 @@ def test_instructions_cover_an_escalation_in_round_three(mode: str) -> None:
 
     assert "ESCALATE: in rounds 1-2 go to step 5; in round 3 see step 4" in instructions
     assert "call *_resume without it" in instructions
+
+
+def test_the_readme_counts_the_tools_and_commands() -> None:
+    root = Path(__file__).parents[1]
+    readme = (root / "README.md").read_text()
+    scripts = tomllib.loads((root / "pyproject.toml").read_text())["project"]["scripts"]
+
+    assert f"all {len(_descriptions(unified_server))}\n" in readme
+    assert len(scripts) == 9 and "installs nine executables" in readme
+    for name in scripts:
+        assert f"`{name}`" in readme, name

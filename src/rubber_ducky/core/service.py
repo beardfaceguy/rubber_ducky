@@ -17,7 +17,12 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from rubber_ducky.core.adapters import RejectedGeneration, ReviewerAdapter
-from rubber_ducky.core.audit import ArtifactConflict, AuditIdentityConflict, AuditLog
+from rubber_ducky.core.audit import (
+    ArtifactConflict,
+    AuditIdentityConflict,
+    AuditLog,
+    check_identifiers,
+)
 from rubber_ducky_protocol.lifecycle import ReviewEvent, ReviewState, replay_review
 from rubber_ducky_protocol.models import HumanDecision, RebuttalBase, ReviewRequestBase
 from rubber_ducky.core.persistence import (
@@ -73,6 +78,7 @@ class ReviewService:
     ) -> ReviewState:
         """Start or recover a review and its human-readable audit."""
 
+        check_identifiers(thread_id)
         try:
             audit: AuditLog | None = AuditLog.open(
                 self.workspace_root,
@@ -158,6 +164,7 @@ class ReviewService:
         produce a visible duplicate entry on retry rather than lose evidence.
         """
 
+        check_identifiers(thread_id, event_id)
         result = self.store.append_event_once(
             thread_id,
             event_id,
@@ -211,6 +218,7 @@ class ReviewService:
         persisted event reports the usage stored with it.
         """
 
+        check_identifiers(thread_id, event_id)
         recorder = usage_recorder or UsageRecorder()
 
         config_metadata = config.audit_metadata()

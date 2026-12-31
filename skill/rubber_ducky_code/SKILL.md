@@ -62,6 +62,9 @@ If the MCP server is configured, workers may use the equivalent
 `rubber_ducky_code_respond`, `rubber_ducky_code_rebut`,
 `rubber_ducky_code_respond_closure`, `rubber_ducky_code_resume`, and
 `rubber_ducky_code_resolve` tools.
+`review` (`rubber_ducky_code_generate`) also gets the closure check from the configured
+model after a rebuttal that requested CLOSURE-CHECK. Use `respond-closure` only for one
+that another reviewer wrote.
 After an escalation, use `resolve` only to record a decision that the human has
 told you. Never decide yourself.
 

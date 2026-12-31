@@ -83,7 +83,17 @@ def test_nested_values_are_scrubbed_and_counted() -> None:
     + ["-----BEGIN PRIVATE KEY----- ", "/home/", "bearer ", "password='"]
     + ["-secret", "TOKEN-", "my-token-", ".password", "_secret-", "cookie: a="]
     + ["curl \\\n", ";password=", "--token '", "authorization: basic "]
-    + ["--token-", "---password", "tokenA", "c:\\users\\a ", 'cookie: a="b";'],
+    + [
+        "--token-",
+        "--a.",
+        "---password",
+        "password=",
+        "://a:b",
+        "TOKEN=a1$",
+        "x://",
+        "'a:b",
+    ]
+    + ["---password", "tokenA", "c:\\users\\a ", 'cookie: a="b";'],
 )
 def test_long_repetitive_text_is_scrubbed_quickly(piece: str) -> None:
     started = time.process_time()
@@ -554,3 +564,45 @@ def test_windows_home_folders_go(text: str, expected: str) -> None:
 )
 def test_text_like_those_names_stays_as_it_is(text: str) -> None:
     assert scrub(text) == (text, 0)
+
+
+@pytest.mark.parametrize("length", [600, 5_000, 20_000])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "AWS_SESSION_TOKEN={}",
+        "export AWS_SESSION_TOKEN={}",
+        "x AWS_SESSION_TOKEN={} y",
+        "aws_session_token = {}",
+        "  session_token: {}",
+        "  session_token: {}%",
+        'session_token = "{}"',
+        '{{"session_token": "{}"}}',
+        "https://oauth2:{}@git.example.com/x.git",
+        "https://{}:x@git.example.com/x.git",
+        "deploy --token {} now",
+        'deploy --token "{}" now',
+        "curl -u bob:{} https://x.example",
+        "Server=db;Password={};",
+        "https://x.example/?api_key={}&x=1",
+        "Cookie: a=b; sid={}",
+        'Cookie: sid="{}"',
+        "Authorization: Bearer {}",
+        '"Authorization": "{}"',
+        "https://hooks.slack.com/services/{}",
+    ],
+)
+def test_long_secrets_go_whole(form: str, length: int) -> None:
+    secret = ("aB3dE5fG7hJ9" * (length // 12 + 1))[:length]
+
+    scrubbed, count = scrub(form.format(secret))
+
+    assert count == 1
+    assert "aB3d" not in scrubbed
+    assert scrub(scrubbed) == (scrubbed, 0)
+
+
+def test_a_header_with_many_cookies_goes_whole() -> None:
+    header = "Cookie: " + "; ".join(f"name{number}=abcdef12" for number in range(200))
+
+    assert scrub(header) == ("Cookie: [secret]", 1)

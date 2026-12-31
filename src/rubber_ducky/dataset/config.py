@@ -51,7 +51,10 @@ class DatasetConfig(PrivacyConfig):
     @classmethod
     def path_is_absolute(cls, value: Path) -> Path:
         # One corpus serves every project, so it can't depend on the folder.
-        expanded = value.expanduser()
+        try:
+            expanded = value.expanduser()
+        except RuntimeError as error:  # "~name" of an account that doesn't exist.
+            raise ValueError(f"corpus_path: {error}") from error
         if not expanded.is_absolute():
             raise ValueError("corpus_path must be absolute or start with ~")
         return expanded
