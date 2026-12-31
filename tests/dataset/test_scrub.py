@@ -1,3 +1,5 @@
+import itertools
+import random
 import time
 
 import pytest
@@ -180,3 +182,116 @@ def test_code_after_a_cut_off_private_key_stays() -> None:
 )
 def test_other_ordinary_text_stays_as_it_is(text: str) -> None:
     assert scrub(text) == (text, 0)
+
+
+@pytest.mark.parametrize("space", [1, 16, 60, 5000])
+@pytest.mark.parametrize("separator", [" ", "\n", "\n+", r"\n", "\t"])
+def test_space_after_a_private_key_header_is_harmless(space: int, separator: str):
+    text = f'M = ("{BEGIN}",{separator}{" " * space}"other",\n{" " * space}"x")'
+    started = time.process_time()
+
+    assert scrub(text) == (text, 0)
+    assert time.process_time() - started < 0.5
+
+
+@pytest.mark.parametrize("prefix", ["", "+", "-", " ", "    ", "# ", "> ", '+    "'])
+@pytest.mark.parametrize("newline", ["\n", "\r\n", r"\n", r"\r\n", r"\\n"])
+def test_a_private_key_goes_whatever_its_lines_look_like(prefix, newline) -> None:
+    lines = [BEGIN, "Proc-Type: 4,ENCRYPTED", "", *BODY.splitlines(), "aB3=", END]
+    text = newline.join(["before", *(prefix + line for line in lines), "after()"])
+
+    scrubbed, count = scrub(text)
+
+    assert count == 1
+    assert scrubbed == newline.join(["before", prefix + "[private key]", "after()"])
+
+
+def test_a_private_key_on_one_line_goes() -> None:
+    assert scrub(f"a {BEGIN} {'aB3d' * 30} {END} b") == ("a [private key] b", 1)
+
+
+NAMES = ["password", "api_key", "X-Api-Key", "clientSecret", "DB_PASSWORD", "API_KEY"]
+NAMES += ["API_KEYS", "API_KEY2", "DB_PASSWORD1", "auth.token", "SECRET_KEY"]
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("before", ["", "+", "-", "-    ", " x ", r"\n", "{", "- "])
+def test_named_secrets_go_in_every_place(before: str, name: str) -> None:
+    value = "abcd1234efgh"
+    for form in (
+        '{0} = "{1}"',
+        "{0}='{1}'",
+        '"{0}": "{1}"',
+        r"\"{0}\": \"{1}\"",
+        "{0}: {1}",
+        "{0}={1}",
+        '["{0}"] = "{1}"',
+        "?{0}={1}&x=1",
+    ):
+        text = before + form.format(name, value)
+        assert scrub(text) == (text.replace(value, "[secret]"), 1), text
+
+
+@pytest.mark.parametrize("before", ["-", "+", "x\n-", r"x\n-", "=", '"', "("])
+@pytest.mark.parametrize(
+    "key",
+    [
+        fake("gh", "p_", MIXED),
+        fake("AKIA", "ABCDEFGH12345678"),
+        fake("sk", "-proj-", MIXED),
+        fake("eyJ", MIXED, ".", MIXED, ".", MIXED),
+    ],
+)
+def test_keys_go_in_every_place(before: str, key: str) -> None:
+    assert scrub(before + key) == (before + "[secret]", 1)
+
+
+@pytest.mark.parametrize(
+    "value", ["corr$ect(horse", "ab(cdefgh12", "abcd#efgh12", "hunter2&xyz9kk"]
+)
+def test_an_env_line_loses_its_whole_value(value: str) -> None:
+    assert scrub(f"+DB_PASSWORD={value}\n+X=1") == ("+DB_PASSWORD=[secret]\n+X=1", 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "def f(cookie: str=None, x: int=3):",
+        "{cookie: (req)=>req.headers.cookie, other: keepThis}",
+        "this.password=getPassword();",
+        "x();this.password=getPassword1();y()",
+        """'{"password": "' + pw + '", "user": "x"}'""",
+        "token_limit = 1_000_000",
+        "token_ratio = 0.33333333",
+        "PRIMARY_KEY: integer",
+        "    SECRET_KEY: Secret = field()",
+        "SORT_KEY=lambda x: x",
+        "token_url: https://auth1.example/token",
+        "private_key_path = ~/.ssh/id_ed25519",
+        'token_endpoint_auth_method="client_secret_basic"',
+        'TOKEN_URL = "https://auth.example/oauth/token"',
+        "    TOKEN: data.token1,",
+        "+KEY_V2: handler2,",
+    ],
+)
+def test_more_ordinary_code_stays_as_it_is(text: str) -> None:
+    assert scrub(text) == (text, 0)
+
+
+def test_no_mixture_of_pieces_is_slow() -> None:
+    pieces = [BEGIN, END, "BEGIN", "aB3d" * 16, " ", " " * 30, "\n", r"\n", "\\", "+"]
+    pieces += ["-", '"', "'", '"""', ":", "=", "://", "@", ".", ",", ";", "/home/"]
+    pieces += ["password", "API_KEY", "token", "_", "sk-", "eyJ", "cookie", "bearer"]
+    pieces += ["authorization", "setenv(", "f", "x1", "hooks.slack.com/services/", "&"]
+    dice = random.Random(1)
+    repeated = (
+        "".join(chosen) * (20_000 // len("".join(chosen)))
+        for chosen in itertools.chain(
+            itertools.product(pieces, repeat=1),
+            (dice.choices(pieces, k=dice.randint(2, 6)) for _ in range(40)),
+        )
+    )
+    for text in repeated:
+        started = time.process_time()
+        scrub(text)
+        assert time.process_time() - started < 0.5, text[:80]

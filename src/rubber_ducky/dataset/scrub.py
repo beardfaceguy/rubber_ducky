@@ -10,53 +10,49 @@ from typing import Any
 
 _Replacement = str | Callable[[re.Match[str]], str]
 
-# Lengths are limited so that long repetitive text can't make a search slow.
+# Every repetition below is limited or possessive, and no two that follow each
+# other can match the same text. Without that, a search can take minutes.
 
 # Where a word starts; in escaped text the "n" of "\n" is not part of the word.
 _START = r"(?:(?<=\\[nrt])|(?<![\\A-Za-z0-9_]))"
-_KEY_START = r"(?:(?<=\\[nrt])|(?<![\\A-Za-z0-9_-]))"
+# The same, but a "-" before it counts only as the mark of a removed diff line.
+_KEY_START = r"(?:(?<=\\[nrt])|(?<=\n-)|(?<=\\n-)|(?<=^-)|(?<![\\A-Za-z0-9_-]))"
 
-# clientSecret, DB_PASSWORD, x-api-key, token
+# Names that say where something is or how much of it there is hold no secret.
+_NOT_A_SECRET = "".join(
+    f"(?<!{ending})"
+    for ending in (
+        *("path", "file", "dir", "url", "uri", "endpoint", "method", "type"),
+        *("limit", "count", "length", "size", "ratio", "budget"),
+    )
+)
+# clientSecret, DB_PASSWORD, x-api-key, API_KEY2, token
 _SECRET_NAME = (
-    r"(?:[A-Za-z0-9_.-]{0,60}?(?:[_.-]|(?-i:(?<=[a-z0-9])(?=[A-Z]))))?"
-    r"(?:api[_-]?key|secret|password|passwd|passphrase|token|credential"
-    r"|private[_-]?key|access[_-]?key|provider[_-]?key)"
-    r"(?:[_-][A-Za-z0-9_-]{0,60})?"
+    r"(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,60}?(?:[_.-]|(?-i:(?<=[a-z0-9])(?=[A-Z]))))?"
+    r"(?:(?:api|private|access|provider|secret)[_-]?keys?|secret|password|passwd"
+    r"|passphrase|token|credential)\d{0,3}(?:[_-][A-Za-z0-9_-]{0,60})?" + _NOT_A_SECRET
 )
-# Names of environment variables, such as DB_PASSWORD, PGPASSWORD or SSH_KEY.
+# Environment variables: DB_PASSWORD, PGPASSWORD, API_KEY2
 _ENV_NAME = (
-    r"(?:[A-Z0-9_]{0,60}(?:SECRET|PASSWORD|PASSWD|PASSPHRASE|TOKEN)"
-    r"|(?:[A-Z0-9_]{0,60}_)?(?:API)?KEY)(?:_[A-Z0-9_]{0,60})?"
-)
+    r"[A-Z0-9_]{0,60}(?:SECRET|PASSWORD|PASSWD|PASSPHRASE|TOKEN"
+    r"|(?:API|PRIVATE|ACCESS|PROVIDER|SECRET)_?KEYS?)\d{0,3}(?:_[A-Z0-9_]{0,60})?"
+) + _NOT_A_SECRET.upper()
+# SSH_KEY and KEY, which are often not secret: PRIMARY_KEY, SORT_KEY
+_ANY_KEY = r"(?-i:(?:[A-Z0-9_]{0,60}_)?KEY\d{0,3})"
 # "LLM_PROVIDER_KEY" as a value is the name of a variable, not a secret.
 _VARIABLE = r"(?-i:[A-Z][A-Z0-9]{0,60}(?:_[A-Z0-9]{1,60}){1,9})"
-_TYPE = r"(?:str|string|bytes|number|boolean|SecretStr|required|optional|undefined)"
+_TYPE = (
+    r"(?:str|string|bytes|number|integer|boolean|SecretStr|required|optional|undefined)"
+)
+_VALUE = r"[^\s\"'\\,;&#()\[\]{}<>$`]"
 _VALUE_END = r"(?=[\s\"'\\,;&#]|$)"
 
-_PEM = r"PRIVATE KEY(?: BLOCK)?-----"
-_PEM_BREAK = r"[ \t\"',]{0,20}(?:(?:\\r)?\\n|\r?\n| )[+\- ]{0,2}[ \t\"']{0,60}"
-_PEM_HEADER = r"(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\n\\]{0,200}"
-_PEM_LINE = r"[A-Za-z0-9+/=]"
-
 _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
-    # A private key, also one that is cut off. The header alone is no secret, and
-    # what follows it may be code.
-    (
-        re.compile(
-            rf"-----BEGIN [A-Z ]{{0,40}}{_PEM}"
-            rf"(?:(?:{_PEM_BREAK}(?:{_PEM_HEADER})?){{0,6}}?{_PEM_BREAK}"
-            rf"{_PEM_LINE}{{40,}}+(?![A-Za-z0-9_(.]))*+"
-            rf"(?:(?:{_PEM_BREAK}{_PEM_LINE}{{1,100}})?"
-            rf"{_PEM_BREAK}-----END [A-Z ]{{0,40}}{_PEM}"
-            rf"|(?<!-----))"
-        ),
-        "[private key]",
-    ),
-    # Lines of a key whose first line is elsewhere.
+    # Lines of a private key whose first line is elsewhere.
     (
         re.compile(
             r"(?m)(?:^[+\- ]?[ \t]{0,40}(?=[^\n]{0,80}[0-9])(?=[^\n]{0,80}[A-Z])"
-            r"(?=[^\n]{0,80}[a-z])[A-Za-z0-9+/]{60,80}={0,2}\r?(?:\n|$)){2,}"
+            r"(?=[^\n]{0,80}[a-z])[A-Za-z0-9+/]{60,80}={0,2}\r?(?:\n|$)){2,}+"
         ),
         "[secret]\n",
     ),
@@ -68,13 +64,16 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     (
         re.compile(
             r"(?i)(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)"
-            r"[A-Za-z0-9/_-]{16,}"
+            r"[A-Za-z0-9/_-]{16,200}+"
         ),
         r"\1[secret]",
     ),
+    # Cookie: name=value; name=value
     (
         re.compile(
-            r"(?i)\b((?:set-)?cookie[\"']?\s{0,5}:\s{0,5}[\"']?)[^\s=\[]{1,100}=[^\n\"'\\]+"
+            r"(?i)\b((?:set-)?cookie[\"']?\s{0,5}:\s{0,5}[\"']?)"
+            rf"(?!{_TYPE}=)[\w.-]{{1,60}}=[^\s\"'\\,;(){{}}<>\[\]]{{6,4000}}+"
+            r"(?:;\s?[\w.-]{1,60}+(?:=[^\s\"'\\,;(){}<>\[\]]{0,4000}+)?){0,50}+"
         ),
         r"\1[secret]",
     ),
@@ -82,7 +81,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         re.compile(
             r"(?i)\b(authorization[\"']?\s{0,5}[:=]\s{0,5}[\"']?(?:[a-z]{1,20}\s{1,5})?"
             r"|(?:bearer|basic)\s{1,5})"
-            r"(?=[A-Za-z0-9._~+/-]{0,200}[0-9=])[A-Za-z0-9._~+/=-]{8,}"
+            r"(?=[A-Za-z0-9._~+/-]{0,200}[0-9=])[A-Za-z0-9._~+/=-]{8,}+"
         ),
         r"\1[secret]",
     ),
@@ -90,14 +89,23 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     (
         re.compile(
             _KEY_START
-            + r"(?:(?:sk|pk|rk)[-_](?=[A-Za-z0-9_-]{0,200}[0-9])[A-Za-z0-9_-]{16,}"
-            r"|gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
-            r"|glpat-[A-Za-z0-9_-]{16,}|(?:hf|npm)_[A-Za-z0-9]{20,}"
-            r"|xox[a-z]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}"
+            + r"(?:(?:sk|pk|rk)[-_](?=[A-Za-z0-9_-]{0,200}[0-9])[A-Za-z0-9_-]{16,}+"
+            r"|gh[opusr]_[A-Za-z0-9]{20,}+|github_pat_[A-Za-z0-9_]{20,}+"
+            r"|glpat-[A-Za-z0-9_-]{16,}+|(?:hf|npm)_[A-Za-z0-9]{20,}+"
+            r"|xox[a-z]-[A-Za-z0-9-]{10,}+|AIza[A-Za-z0-9_-]{30,}+"
             r"|(?:AKIA|ASIA)[A-Z0-9]{16}\b"
             r"|eyJ[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]*+)"
         ),
         "[secret]",
+    ),
+    # A line of an .env file. Its value can hold any character.
+    (
+        re.compile(
+            rf"(?m)(^[+\- ]?(?:export )?{_ENV_NAME}=)"
+            rf"(?![\"'\[$]|(?:{_VARIABLE}|{_TYPE}){_VALUE_END})"
+            r"(?:(?!\\[nrt])[^\s;]){6,500}+(?=\s|\\[nrt]|;|$)"
+        ),
+        r"\1[secret]",
     ),
     # password = "...", "api_key": "...", os.environ["API_KEY"] = "...",
     # password: str = "...", setenv("API_KEY", "..."). Quoted, so that code such
@@ -110,43 +118,46 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             rf"|(?:setenv|putenv|setdefault|setitem|header)\(\s{{0,20}}\\?[\"']"
             rf"{_SECRET_NAME}\\?[\"']\s{{0,5}},\s{{0,20}})[bfru]{{0,2}})"
             r"(\"\"\"|\'\'\'|\\?[\"'])"
-            rf"(?!\[|\$?\{{[^{{}}\n]{{0,80}}\}}\2|{_VARIABLE}\2)"
-            r"(?:(?!\2)[^\n]){6,}\2"
+            # Not a placeholder, "{variable}", "VARIABLE_NAME" or "' + value + '".
+            rf"(?!\[|\$?\{{[^{{}}\n]{{0,80}}\}}\2|{_VARIABLE}\2|[\"']\s{{0,5}}\+)"
+            r"(?:(?!\2)[^\n]){6,4000}+\2"
         ),
         r"\1\2[secret]\2",
     ),
-    # ?api_key=... in a URL, and Password=...; in a connection string.
+    # ?api_key=... in a URL
     (
-        re.compile(rf"(?i)([?&]{_SECRET_NAME}=)[^\s&\"'#\[{{$\\]{{6,}}"),
+        re.compile(rf"(?i)([?&]{_SECRET_NAME}=)[^\s&\"'#\[{{$\\]{{6,4000}}+"),
         r"\1[secret]",
     ),
+    # Server=...;Password=...; in a connection string
     (
         re.compile(
-            r"(?i)\b((?:password|pwd|accountkey|sharedaccesskey)=)[^;\s\"'{$\[]{4,}(?=;)"
+            r"(?i)([;\"'] ?(?:password|pwd|accountkey|sharedaccesskey)=)"
+            r"[^;\s\"'{}$\[\]()]{4,200}+(?=[;\"'\s]|$)"
         ),
         r"\1[secret]",
     ),
-    # DB_PASSWORD=... and DB_PASSWORD: ..., as in .env and YAML files, but not
-    # `SOME_KEY: some_name,` in a dict.
+    # DB_PASSWORD=... and DB_PASSWORD: ... elsewhere in a line, as in YAML and
+    # shell commands, but not `SOME_TOKEN: some_name,` in a dict.
     (
         re.compile(
             rf"({_START}{_ENV_NAME}(?:=|:[ \t]{{1,5}}(?![a-z_][\w.]{{0,80}},)))"
-            rf"(?!{_VARIABLE}{_VALUE_END}|{_TYPE}{_VALUE_END})"
-            rf"[^\s\"'\\,;&#()\[\]{{}}<>$=`]"
-            rf"[^\s\"'\\,;&#()\[\]{{}}<>$`]{{5,}}{_VALUE_END}"
+            rf"(?!(?:{_VARIABLE}|{_TYPE}){_VALUE_END}|[\w.]{{1,80}}\s{{1,3}}=|=)"
+            rf"{_VALUE}{{6,500}}+{_VALUE_END}"
         ),
         r"\1[secret]",
     ),
     # password: ... and aws_secret_access_key = ... without quotes. The value
-    # needs a digit, and must not look like a number, a name or an attribute.
+    # needs a digit, and must not look like a number, a name, a type or a place.
     (
         re.compile(
-            rf"(?i)({_START}{_SECRET_NAME}\s{{0,5}}[:=][ \t]{{0,5}})"
-            rf"(?!\d{{1,40}}{_VALUE_END}|{_VARIABLE}{_VALUE_END}"
+            rf"(?i)({_START}(?:{_SECRET_NAME}|{_ANY_KEY})[\"']?\s{{0,5}}[:=][ \t]{{0,5}})"
+            rf"(?![\d_.]{{1,80}}{_VALUE_END}|{_VARIABLE}{_VALUE_END}"
+            r"|[a-z][a-z0-9+.-]{0,20}://|~|\.{1,2}/|=|[\w.]{1,80}\s{1,3}=|[\w.]{1,80},"
             rf"|[a-z_]\w{{0,60}}(?:\.[a-z_]\w{{0,60}}){{1,9}}{_VALUE_END}"
             rf"|(?-i:[a-z]{{1,60}}(?:_[a-z0-9]{{1,60}}){{1,9}}){_VALUE_END})"
             r"(?=[^\s\"'\\,;&#()\[\]{}<>$`]{0,200}\d)"
-            rf"[^\s\"'\\,;&#()\[\]{{}}<>$`]{{8,}}{_VALUE_END}"
+            rf"{_VALUE}{{8,500}}+{_VALUE_END}"
         ),
         r"\1[secret]",
     ),
@@ -154,7 +165,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     (
         re.compile(
             _START + r"(?!git@)[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@"
-            r"(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,}\b"
+            r"(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
         ),
         "[email]",
     ),
@@ -162,18 +173,80 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     (
         re.compile(
             r"((?:/home|/Users)/|[A-Za-z]:\\{1,4}Users\\{1,4})"
-            r"(?!\[|[\w-]{1,60}\.\w{1,5}(?:[\"'\s),]|$))[^\s/\\\"'`:,;)<>]+"
+            r"(?!\[|[\w-]{1,60}\.\w{1,5}(?:[\"'\s),]|$))[^\s/\\\"'`:,;)<>]{1,100}+"
         ),
         r"\1[user]",
     ),
 )
+
+_PEM_NAME = r"[A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----"
+_PEM_BEGIN = re.compile(rf"-----BEGIN {_PEM_NAME}")
+_PEM_END = re.compile(rf"-----END {_PEM_NAME}")
+_LINE_BREAK = re.compile(r"\r?\n|(?:\\{1,4}r)?\\{1,4}n")
+_KEY_HEADER = re.compile(r"(?:Proc-Type|DEK-Info|Version|Comment|Hash):")
+_KEY_LINE = re.compile(r"[A-Za-z0-9+/=]+")
+_AROUND_A_LINE = " \t\"',+->#*|"
+_LONG_KEY_LINE = 40
+
+
+def _scrub_private_keys(text: str) -> tuple[str, int]:
+    """Replace private keys, also ones that are cut off.
+
+    The first line alone is no secret, and what follows it may be ordinary code.
+    """
+
+    parts: list[str] = []
+    done = 0
+    begins = list(_PEM_BEGIN.finditer(text))
+    limits = [*(begin.start() for begin in begins), len(text)][1:]
+    for begin, limit in zip(begins, limits, strict=True):
+        end = _private_key_end(text, begin.end(), limit)
+        if end is not None:
+            parts += [text[done : begin.start()], "[private key]"]
+            done = end
+    return "".join([*parts, text[done:]]), len(parts) // 2
+
+
+def _private_key_end(text: str, start: int, limit: int) -> int | None:
+    """Return where the key ends whose first line ends at ``start``.
+
+    ``limit`` is where the next key begins. No text is read twice for two keys.
+    """
+
+    end = None
+    position = start
+    while True:
+        line_break = _LINE_BREAK.search(text, position, limit)
+        stop = limit if line_break is None else line_break.start()
+        last = _PEM_END.search(text, position, stop)
+        content = text[position : stop if last is None else last.start()]
+        words = content.strip(_AROUND_A_LINE).split()
+        is_key = all(_KEY_LINE.fullmatch(word) for word in words)
+        if last is not None:
+            # A check for both lines, with nothing between them, holds no key.
+            found = end is not None or bool(words) or position != start
+            return last.end() if is_key and found else end
+        if is_key and any(len(word) >= _LONG_KEY_LINE for word in words):
+            end = position + len(content.rstrip(" \t\"',"))
+        elif words and not _KEY_HEADER.match(content.strip(_AROUND_A_LINE)):
+            # A short line can only be the last one, right before the END line.
+            following = None if line_break is None else line_break.end()
+            if not is_key or following is None:
+                return end
+            next_break = _LINE_BREAK.search(text, following, limit)
+            next_stop = limit if next_break is None else next_break.start()
+            last = _PEM_END.search(text, following, next_stop)
+            return end if last is None else last.end()
+        if line_break is None:
+            return end
+        position = line_break.end()
 
 
 def scrub(value: Any) -> tuple[Any, int]:
     """Return ``value`` with its text scrubbed, and how much was replaced."""
 
     if isinstance(value, str):
-        total = 0
+        value, total = _scrub_private_keys(value)
         for pattern, replacement in _PATTERNS:
             value, count = pattern.subn(replacement, value)
             total += count
