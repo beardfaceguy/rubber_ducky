@@ -606,3 +606,93 @@ def test_a_header_with_many_cookies_goes_whole() -> None:
     header = "Cookie: " + "; ".join(f"name{number}=abcdef12" for number in range(200))
 
     assert scrub(header) == ("Cookie: [secret]", 1)
+
+
+SECRET = fake("hV7kQz2m", "Xw9RtLp4")
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "The diff commits `DB_PASSWORD={}` in .env.",
+        "`API_KEY: {}` is in config.yaml",
+        "`api_key: {}`",
+        "**api_key: {}**",
+        "`export DB_PASSWORD={}`",
+        "set (DB_PASSWORD={})",
+        "[DB_PASSWORD={}]",
+        "<code>DB_PASSWORD={}</code>",
+        "run(DB_PASSWORD={})",
+        "{{DB_PASSWORD: {}}}",
+        "environment: {{DB_PASSWORD: {}, A: b}}",
+        "{{password: {}, user: x}}",
+        "{{user: x, password: {}}}",
+        "cache:6380,password={},ssl=True",
+        "connect(password={}, user=x)",
+        "`deploy --token {}`",
+        "(deploy --token={})",
+        "`curl -u bob:{}`",
+        "`Server=db;Password={}`",
+        "`https://x.example/?api_key={}`",
+        "`Authorization: Bearer {}`",
+        "`Cookie: session={}`",
+        "`https://bob:{}@git.example.com`",
+        'It sets `password = "{}"` in config.py.',
+        "```\nDB_PASSWORD={}\n```",
+        "- `password: {}`: remove it",
+    ],
+)
+def test_secrets_quoted_in_a_message_go(form: str) -> None:
+    text = form.format(SECRET)
+
+    scrubbed, count = scrub(text)
+
+    assert SECRET not in scrubbed
+    assert count == 1
+    assert scrub(scrubbed) == (scrubbed, 0)
+    # What stands around the secret stays.
+    assert scrubbed.startswith(
+        text[: text.index(SECRET)].split("bob:")[0].split("session=")[0]
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Call `connect(password=password1)` and `f(token=token_2)`.",
+        "f(api_key=config.api_key1, x=1)",
+        "{token: accessToken2, password: dbPassword1}",
+        "f(password=sha256(data1))",
+        "`API_KEY: str`, `DB_PASSWORD=OTHER_NAME`",
+        "Dict[token: Base64String]",
+        "`max_tokens=4096`, (max_tokens=100000000)",
+        "`token_url: https://auth1.example/token`",
+        "https://x.example/a:b?mail=pat, git@host",
+    ],
+)
+def test_code_quoted_in_a_message_stays(text: str) -> None:
+    assert scrub(text) == (text, 0)
+
+
+@pytest.mark.parametrize("password", ["p@{}", "{}@p", "a@b@{}", "{}@", "p@{}:x"])
+def test_a_url_password_with_an_at_sign_goes_whole(password: str) -> None:
+    password = password.format(SECRET)
+    text = f"postgresql+asyncpg://user:{password}@host:5432/db?mail=a@b"
+
+    assert scrub(text) == (
+        "postgresql+asyncpg://[credentials]@host:5432/db?mail=a@b",
+        1,
+    )
+
+
+@pytest.mark.parametrize("prefix", ["", "+", "# ", '    "'])
+@pytest.mark.parametrize("newline", ["\n", r"\n"])
+@pytest.mark.parametrize("last", ["6Onq6+zt7u/w8fLz9PX29/j5", "aB3d" * 16])
+def test_a_pgp_key_goes_with_its_checksum(prefix, newline, last) -> None:
+    begin = BEGIN.replace("KEY-", "KEY BLOCK-").replace("RSA", "PGP")
+    end = END.replace("KEY-", "KEY BLOCK-").replace("RSA", "PGP")
+    lines = [begin, "Version: X", "", *["aB3d" * 16] * 3, last, "=aB3d", end, "after"]
+
+    scrubbed, _ = scrub(newline.join(prefix + line for line in lines))
+
+    assert scrubbed == f"{prefix}[private key]{newline}{prefix}after"

@@ -67,7 +67,13 @@ _TYPE = (
     r"(?:str|string|bytes|number|integer|boolean|SecretStr|required|optional|undefined)"
 )
 _VALUE = r"[^\s\"'\\,;&#()\[\]{}<>$`]"
-_VALUE_END = r"(?=[\s\"'\\,;&#]|$)"
+# A message quotes code in `...`, (...) and <code>...</code>.
+_VALUE_END = r"(?=[\s\"'\\,;&#`)\]}<>]|$)"
+# In front of these, `password=password1` and `token: self.token2` are code.
+_ARGUMENT = (
+    r"(?:(?:[a-z_]{1,60}\d{0,3}[a-z_]{0,60}\.){0,9}"
+    r"[a-z_]{1,60}\d{0,3}[a-z_]{0,60}(?=[,)\]}<>]))"
+)
 
 
 def _unquoted(least: int) -> str:
@@ -81,7 +87,7 @@ def _unquoted(least: int) -> str:
 _TO_VALUE = r"(?:(?:\\?[\"'])?\]?\s{0,5}[:=]\s{0,5}|\\?[\"']\s{0,5},\s{0,5})"
 # In a list of header names, such as "authorization", "x-amz-content-sha256".
 _HEADER_NAME = r"(?-i:[a-z]{1,30}(?:-[a-z0-9]{1,30}){1,6}\\?[\"'])"
-_COOKIE_VALUE = r"[^\s\"'\\,;(){}<>\[\]]"
+_COOKIE_VALUE = r"[^\s\"'\\,;(){}<>\[\]`]"
 _QUOTED_COOKIE = r"\\?\"[^\"\\\n]*+\\?\""
 
 _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
@@ -96,7 +102,9 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # user:password@host in a URL, but not a port before a path with an "@".
     (
         re.compile(
-            r"(?<=://)[^\s/:@\"'<>]*+:(?!\d{1,5}/)(?:(?!://)[^\s@\"'<>])++(?=@)"
+            r"(?<=://)[^\s/:@\"'<>]*+:(?!\d{1,5}/)(?:(?!://)[^\s@\"'<>])++"
+            # Up to the last "@" of the host part: a password can hold one too.
+            r"(?:@[^\s/?#@\"'<>\\`]*+)*(?=@)"
         ),
         "[credentials]",
     ),
@@ -242,7 +250,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
     # shell commands, but not `SOME_TOKEN: some_name,` in a dict.
     (
         re.compile(
-            rf"({_START}{_ENV_NAME}(?:=|:[ \t]{{1,5}}(?![a-z_][\w.]{{0,80}},)))"
+            rf"({_START}{_ENV_NAME}(?:=|:[ \t]{{1,5}}))"
+            rf"(?!(?i:{_ARGUMENT}))"
             rf"(?!(?:{_VARIABLE}|{_TYPE}){_VALUE_END}|[\w.]{{1,80}}\s{{1,3}}=|=)"
             + _unquoted(6)
         ),
@@ -255,7 +264,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
             rf"(?i)((?:{_NAME_START}{_SECRET_NAME}|{_START}{_ANY_KEY})[\"']?"
             r"\s{0,5}[:=][ \t]{0,5})"
             rf"(?![\d_.]{{1,80}}{_VALUE_END}|{_VARIABLE}{_VALUE_END}"
-            r"|[a-z][a-z0-9+.-]{0,20}://|~|\.{1,2}/|=|[\w.]{1,80}\s{1,3}=|[\w.]{1,80},"
+            r"|[a-z][a-z0-9+.-]{0,20}://|~|\.{1,2}/|=|[\w.]{1,80}\s{1,3}="
+            rf"|{_ARGUMENT}"
             rf"|(?:/[\w.-]{{1,60}}){{2,9}}{_VALUE_END}"
             rf"|[a-z_]\w{{0,60}}(?:\.[a-z_]\w{{0,60}}){{1,9}}{_VALUE_END}"
             rf"|(?-i:[a-z]{{1,60}}(?:_[a-z0-9]{{1,60}}){{1,9}}){_VALUE_END})"
@@ -294,6 +304,7 @@ _PEM_BEGIN = re.compile(rf"-----BEGIN {_PEM_NAME}")
 _PEM_END = re.compile(rf"-----END {_PEM_NAME}")
 _LINE_BREAK = re.compile(r"\r?\n|(?:\\{1,4}r)?\\{1,4}n")
 _KEY_HEADER = re.compile(r"(?:Proc-Type|DEK-Info|Version|Comment|Hash):")
+_KEY_CHECKSUM = re.compile(r"=[A-Za-z0-9+/]{4}")
 _KEY_LINE = re.compile(r"[A-Za-z0-9+/=]+")
 _AROUND_A_LINE = " \t\"',+->#*|/\\"
 _LONG_KEY_LINE = 40
@@ -324,7 +335,7 @@ def _private_key_end(text: str, start: int, limit: int) -> int | None:
     """
 
     end = None
-    after_short_line = False
+    after_short_line = after_checksum = False
     position = start
     while True:
         line_break = _LINE_BREAK.search(text, position, limit)
@@ -338,7 +349,10 @@ def _private_key_end(text: str, start: int, limit: int) -> int | None:
             found = end is not None or bool(words) or position != start
             return last.end() if is_key and found else end
         if after_short_line and words:
-            return end
+            # PGP writes a checksum below the last line.
+            if after_checksum or not _KEY_CHECKSUM.fullmatch(" ".join(words)):
+                return end
+            after_checksum = True
         if is_key and any(len(word) >= _LONG_KEY_LINE for word in words):
             end = position + len(content.rstrip(" \t\"',"))
         elif words and not _KEY_HEADER.match(content.strip(_AROUND_A_LINE)):

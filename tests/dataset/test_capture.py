@@ -238,7 +238,7 @@ def test_a_linked_corpus_stays_linked(tmp_path: Path, corpus: Path) -> None:
 def test_a_busy_corpus_does_not_hold_up_a_review(
     tmp_path: Path, corpus: Path, monkeypatch, caplog
 ) -> None:
-    monkeypatch.setattr("rubber_ducky.dataset.corpus.LOCK_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr("rubber_ducky.core.file_lock.LOCK_TIMEOUT_SECONDS", 0.1)
     with locked(corpus):
         capture(approved(tmp_path))
 

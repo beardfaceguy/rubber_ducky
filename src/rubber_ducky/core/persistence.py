@@ -405,6 +405,17 @@ class SqliteReviewStore:
             ).fetchone()
         return row is not None
 
+    def audited_event_ids(self, thread_id: str) -> frozenset[str]:
+        """Return what the audit log already holds; "request" is the request."""
+
+        self._validate_identifier(thread_id, "thread ID")
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT event_id FROM audited_events WHERE thread_id = ?",
+                (thread_id,),
+            ).fetchall()
+        return frozenset(row[0] for row in rows)
+
     def mark_event_audited(self, thread_id: str, event_id: str) -> None:
         """Idempotently record a completed audit-log projection."""
 

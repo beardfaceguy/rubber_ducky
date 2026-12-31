@@ -6,13 +6,16 @@ available; the mutable Markdown log is not itself a cryptographic trust root.
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from hmac import compare_digest
 from html import escape
 from pathlib import Path
 from uuid import uuid4
+
+from rubber_ducky.core import file_lock
 
 from rubber_ducky_protocol.models import (
     ClosureResponse,
@@ -78,28 +81,50 @@ def _create_whole(path: Path, content: bytes) -> bool:
 
     The process may end at any point, so the content is first written under
     another name. An empty file is what older versions left behind in that case,
-    and is replaced.
+    and is replaced. Of several callers, only one creates the file.
     """
 
     temporary = path.with_name(f".{uuid4().hex}.tmp")
     try:
         temporary.write_bytes(content)
-        try:
-            os.link(temporary, path)
-            return True
-        except FileExistsError:
-            pass
-        except OSError:  # A file system without hard links.
+        while True:
             try:
-                path.open("xb").close()
+                os.link(temporary, path)
+                return True
             except FileExistsError:
                 pass
-        if not _is_unfinished(path.read_bytes(), content):
-            return False
-        os.replace(temporary, path)
-        return True
+            except OSError:  # A file system without hard links.
+                try:
+                    path.open("xb").close()
+                except FileExistsError:
+                    pass
+            try:
+                replaced = _replace_unfinished(path, temporary, content)
+            except FileNotFoundError:  # Another caller removed it meanwhile.
+                continue
+            if replaced is not None:
+                return replaced
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _replace_unfinished(path: Path, temporary: Path, content: bytes) -> bool | None:
+    """Replace ``path`` if it is unfinished, and return whether it was.
+
+    Return None if another caller replaced it while this one waited.
+    """
+
+    with path.open("rb") as existing:
+        file_lock.acquire_if_possible(existing.fileno(), path)
+        if not os.path.samestat(os.fstat(existing.fileno()), path.stat()):
+            return None
+        if not _is_unfinished(existing.read(), content):
+            return False
+        if file_lock.available():
+            os.replace(temporary, path)
+            return True
+    os.replace(temporary, path)  # Windows replaces only files that are closed.
+    return True
 
 
 def _log_header(thread_id: str | None) -> str:
@@ -354,6 +379,14 @@ class AuditLog:
             log_path=log_path,
             artifacts_dir=artifacts_dir,
         )
+
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """Keep other processes from adding the same message meanwhile."""
+
+        with self.log_path.open("rb") as log_file:
+            file_lock.acquire_if_possible(log_file.fileno(), self.log_path)
+            yield
 
     def append(
         self,

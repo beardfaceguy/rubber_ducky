@@ -97,35 +97,109 @@ class ReviewService:
             audit_slug=slug,
         )
         if audit is None:
-            try:
-                audit = AuditLog.create(
-                    self.workspace_root,
-                    request.task_id,
-                    slug,
-                    thread_id=thread_id,
-                )
-            except FileExistsError:
-                try:
-                    audit = AuditLog.open(
-                        self.workspace_root,
-                        request.task_id,
-                        slug,
-                        thread_id=thread_id,
-                    )
-                except AuditIdentityConflict as error:
-                    raise PersistenceConflict(str(error)) from error
-        if not self.store.is_event_audited(thread_id, "request"):
-            try:
-                audit.append(request, event_id="request")
-            except ArtifactConflict as error:
-                raise PersistenceConflict(str(error)) from error
-            self.store.mark_event_audited(thread_id, "request")
+            self._open_or_create_audit(request.task_id, slug, thread_id)
+        self._write_missing_audit(thread_id)
         return self.status(thread_id)
 
     def status(self, thread_id: str) -> ReviewState:
-        """Return canonical state, writing repairs to a lagging checkpoint."""
+        """Return canonical state, and repair a lagging checkpoint or audit log."""
 
-        return self._update_graph(thread_id)
+        state = self._update_graph(thread_id)
+        try:
+            self._write_missing_audit(thread_id)
+        except (OSError, ValueError, sqlite3.Error):
+            # The review can be read and continued without its log.
+            pass
+        return state
+
+    def _write_missing_audit(self, thread_id: str, new_event: str | None = None) -> None:
+        """Add every journaled message to the log that it doesn't have yet.
+
+        A process can end between the journal and the log. ``new_event`` was
+        journaled just now, so it is missing even if its ID is "request", which
+        is also how the request itself is recorded.
+        """
+
+        def missing() -> list[tuple[str, ReviewRequestBase | ReviewEvent, dict]]:
+            history = self.store.load_history(thread_id)
+            done = self.store.audited_event_ids(thread_id)
+            messages = [
+                (stored.event_id, stored.event, dict(stored.metadata))
+                for stored in history.events
+                if stored.event_id not in done
+                or stored.event_id == new_event == "request"
+            ]
+            if "request" not in done:
+                messages.insert(0, ("request", history.request, {}))
+            return messages
+
+        if not missing():
+            return
+        history = self.store.load_history(thread_id)
+        try:
+            audit = self._open_audit(thread_id, history)
+        except FileNotFoundError:
+            if self.store.is_event_audited(thread_id, "request"):
+                raise  # It was removed, and a new one would lack earlier messages.
+            assert history.audit_slug is not None
+            audit = self._open_or_create_audit(
+                history.request.task_id, history.audit_slug, thread_id
+            )
+        with audit.locked():
+            for event_id, message, metadata in missing():
+                try:
+                    self._append_audit(audit, event_id, message, metadata)
+                except ArtifactConflict as error:
+                    raise PersistenceConflict(str(error)) from error
+                self.store.mark_event_audited(thread_id, event_id)
+
+    def _open_or_create_audit(
+        self,
+        task_id: str,
+        slug: str,
+        thread_id: str,
+    ) -> AuditLog:
+        last_incomplete: FileNotFoundError | None = None
+        for attempt in range(50):
+            try:
+                return AuditLog.open(
+                    self.workspace_root,
+                    task_id,
+                    slug,
+                    thread_id=thread_id,
+                )
+            except FileNotFoundError as error:
+                last_incomplete = error
+                try:
+                    return AuditLog.create(
+                        self.workspace_root,
+                        task_id,
+                        slug,
+                        thread_id=thread_id,
+                    )
+                except FileExistsError:
+                    if attempt == 49:
+                        break
+                    time.sleep(0.001)
+            except AuditIdentityConflict as error:
+                raise PersistenceConflict(str(error)) from error
+        assert last_incomplete is not None
+        raise last_incomplete
+
+    def _append_audit(
+        self,
+        audit: AuditLog,
+        event_id: str,
+        message: ReviewRequestBase | ReviewEvent,
+        metadata: Mapping[str, str],
+    ) -> None:
+        audit.append(
+            message,
+            event_id=event_id,
+            audit_metadata={
+                f"reviewer.{key}": value for key, value in metadata.items()
+            },
+        )
 
     def _update_graph(self, thread_id: str) -> ReviewState:
         """Bring the checkpoint up to the journal, and return the journal's state."""
@@ -171,27 +245,9 @@ class ReviewService:
             event,
             metadata=metadata,
         )
-        history = self.store.load_history(thread_id)
-        audit = self._open_audit(thread_id, history)
-        if result.appended or not self.store.is_event_audited(thread_id, event_id):
-            # The journal may hold another caller's token counts for this event.
-            recorded_metadata = next(
-                stored.metadata
-                for stored in history.events
-                if stored.event_id == event_id
-            )
-            try:
-                audit.append(
-                    event,
-                    event_id=event_id,
-                    audit_metadata={
-                        f"reviewer.{key}": value
-                        for key, value in recorded_metadata.items()
-                    },
-                )
-            except ArtifactConflict as error:
-                raise PersistenceConflict(str(error)) from error
-            self.store.mark_event_audited(thread_id, event_id)
+        self._write_missing_audit(
+            thread_id, new_event=event_id if result.appended else None
+        )
         self._update_graph(thread_id)
         return result.state
 
