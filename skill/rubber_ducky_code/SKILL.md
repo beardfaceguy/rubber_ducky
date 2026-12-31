@@ -37,6 +37,7 @@ rubber-ducky-code respond <thread-id> <event-id> --input <response.json>
 rubber-ducky-code rebut <thread-id> <event-id> --input <rebuttal.json>
 rubber-ducky-code respond-closure <thread-id> <event-id> --input <closure.json>
 rubber-ducky-code resume <thread-id> <event-id> --input <summary.json>
+rubber-ducky-code resolve <thread-id> <event-id> --input <decision.json>
 ```
 
 For Vikunja work, use the task's absolute numeric database ID as `task_id` and
@@ -59,7 +60,11 @@ Exit codes:
 If the MCP server is configured, workers may use the equivalent
 `rubber_ducky_code_start`, `rubber_ducky_code_status`, `rubber_ducky_code_generate`,
 `rubber_ducky_code_respond`, `rubber_ducky_code_rebut`,
-`rubber_ducky_code_respond_closure`, and `rubber_ducky_code_resume` tools.
+`rubber_ducky_code_respond_closure`, `rubber_ducky_code_resume`, and
+`rubber_ducky_code_resolve` tools.
+After an escalation, use `resolve` only to record a decision that the human has
+told you. Never decide yourself.
+
 Reuse the same thread and event IDs when switching between CLI and MCP; both
 call the same durable service.
 

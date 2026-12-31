@@ -22,6 +22,7 @@ from rubber_ducky_protocol.models import (
 )
 from rubber_ducky.mcp_instructions import server_instructions
 from rubber_ducky.core.reviewer_config import load_reviewer_config
+from rubber_ducky.dataset.capture import capture_finished
 from rubber_ducky.core.usage import ReviewUsage, UsageRecorder
 from rubber_ducky.plan.models import PlanRebuttal, PlanReviewRequest, PlanReviewState
 from rubber_ducky.plan.service import PlanReviewService
@@ -85,12 +86,16 @@ def _generate_review(
 
 
 def _execute(
+    workspace: str,
     thread_id: str,
     operation: Callable[[], ReviewState],
     usage_recorder: UsageRecorder | None = None,
+    collect: bool = True,
 ) -> ReviewToolResult:
     try:
         state = operation()
+        if collect:
+            capture_finished(_service(workspace), thread_id, state)
         return _result(
             thread_id,
             state,
@@ -121,6 +126,7 @@ def start_review(
     request: PlanReviewRequest,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).start(thread_id, slug, request),
     )
@@ -128,8 +134,10 @@ def start_review(
 
 def review_status(workspace: str, thread_id: str) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).status(thread_id),
+        collect=False,
     )
 
 
@@ -140,6 +148,7 @@ def submit_review_response(
     response: ReviewResponse,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).submit(thread_id, event_id, response),
     )
@@ -156,6 +165,7 @@ def generate_review_response(
 ) -> ReviewToolResult:
     usage_recorder = UsageRecorder()
     return _execute(
+        workspace,
         thread_id,
         lambda: _generate_review(
             workspace,
@@ -178,6 +188,7 @@ def submit_rebuttal(
     rebuttal: PlanRebuttal,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).submit(thread_id, event_id, rebuttal),
     )
@@ -190,6 +201,7 @@ def submit_closure_response(
     response: ClosureResponse,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).submit(thread_id, event_id, response),
     )
@@ -202,6 +214,7 @@ def resume_escalation(
     summary: EscalationSummary,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).submit(thread_id, event_id, summary),
     )
@@ -214,6 +227,7 @@ def record_human_decision(
     decision: HumanDecision,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).submit(thread_id, event_id, decision),
     )

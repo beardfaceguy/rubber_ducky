@@ -172,7 +172,17 @@ rubber-ducky-code --workspace /path/to/project respond THREAD EVENT --input resp
 rubber-ducky-code --workspace /path/to/project rebut THREAD EVENT --input rebuttal.json
 rubber-ducky-code --workspace /path/to/project respond-closure THREAD EVENT --input closure.json
 rubber-ducky-code --workspace /path/to/project resume THREAD EVENT --input summary.json
+rubber-ducky-code --workspace /path/to/project resolve THREAD EVENT --input decision.json
 ```
+
+`resolve` records what you decided about an escalated review, which ends it as
+`resolved`. ADR reviews have no such step. The input is:
+
+```json
+{"outcome": "sided_with_worker", "decision": "The guard is not needed."}
+```
+
+`outcome` is `sided_with_reviewer`, `sided_with_worker` or `other`.
 
 Use a fresh event ID for each `rubber-ducky-code review` command, such as `response-1`.
 The code CLI reserves `request` for the initial request in each thread. This is a `review` command check, not a store-wide ban.
@@ -550,6 +560,57 @@ differences show. No range is given when there are too few cases or they all agr
 does not make the number certain. Runs are only compared when they used the same cases,
 repeat count and matcher.
 
+### Collecting reviews in a dataset
+
+rubber-ducky can keep a copy of every finished code or plan review in one file, across
+all your projects, for training models or for finding rules that help coding agents. It
+is off until you turn it on in `~/.config/rubber_ducky/config.json`, next to `reviewer`:
+
+```json
+{
+  "dataset": {
+    "capture": "issues_only"
+  }
+}
+```
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| `capture` | `off`; `issues_only`: reviews that raised a concern or suggestion; `all` | `off` |
+| `corpus_path` | an absolute path, or one that starts with `~` | `~/.local/share/rubber_ducky/dataset/corpus.jsonl` |
+| `scrub` | `true`, `false` | `true` |
+| `payload` | `full`; `hash`: a digest in place of each diff and plan | `full` |
+
+`RUBBER_DUCKY_DATASET_CAPTURE` and `RUBBER_DUCKY_DATASET_PATH` override the first two.
+`rubber-ducky-dataset settings` shows what is in effect.
+
+The file has one JSON object per line: the request, every message, how the review
+ended, and when. A review that you `resolve` later replaces its escalated entry. If an
+entry can't be written, the review still succeeds and a warning goes to stderr. ADR
+reviews and the test reviews of `rubber-ducky-measure` are not collected.
+
+**Privacy.** The file stays on your computer, readable only by your account. With
+`scrub` on, known kinds of keys, passwords, email addresses and home folder names are
+replaced before an entry is written. This can't find everything: names of people,
+projects and accounts stay, and so does a secret that looks like ordinary text.
+`payload: hash` leaves out the code itself, but not what the messages say about it.
+Read the entries before you share them.
+
+To collect reviews made earlier, or with other settings, write them to a new file. The
+journals are not changed:
+
+```bash
+rubber-ducky-dataset export --workspace /path/to/project --output reviews.jsonl
+```
+
+Repeat `--workspace` for more projects. `--issues-only`, `--no-scrub` and
+`--payload hash` work like the settings. `rubber-ducky-dataset stats reviews.jsonl`
+counts and measures the entries. In 164 reviews of one project an entry took 30 KB in
+the middle case and 192 KB at most; gzip makes the file about four times smaller.
+
+Nothing is ever uploaded. The file loads with
+`datasets.load_dataset("json", data_files="reviews.jsonl")`.
+
 ### Going back to an older version
 
 Older versions reject a review that contains data they don't know, with
@@ -560,16 +621,18 @@ to go back.
 - 0.2.0 and older cannot read reviews with withdrawn concerns (added in 0.3.0).
 - 0.3.2 and older cannot read reviews that took more than one model call and were made
   by 0.4.0 or later.
+- 0.6.0 and older cannot read reviews that used a closure check (added in 0.7.0).
+- 0.7.0 and older cannot read reviews with a human decision (added in 0.8.0).
 
 ## MCP
 
 The unified server `rubber-ducky-mcp` exposes all review modes on one process: the
 code tools `rubber_ducky_code_start`, `rubber_ducky_code_status`, `rubber_ducky_code_generate`,
 `rubber_ducky_code_respond`, `rubber_ducky_code_rebut`,
-`rubber_ducky_code_respond_closure`, `rubber_ducky_code_resume`, and the
+`rubber_ducky_code_respond_closure`, `rubber_ducky_code_resume`, `rubber_ducky_code_resolve`, and the
 plan tools `rubber_ducky_plan_start`, `rubber_ducky_plan_status`, `rubber_ducky_plan_generate`,
 `rubber_ducky_plan_respond`, `rubber_ducky_plan_rebut`,
-`rubber_ducky_plan_respond_closure`, `rubber_ducky_plan_resume`, and
+`rubber_ducky_plan_respond_closure`, `rubber_ducky_plan_resume`, `rubber_ducky_plan_resolve`, and
 the six `rubber_ducky_adr_*` tools. It uses stdio;
 MCP clients start it automatically. The standalone `rubber-ducky-code-mcp` and
 `rubber-ducky-plan-mcp` and `rubber-ducky-adr-mcp` servers expose only their

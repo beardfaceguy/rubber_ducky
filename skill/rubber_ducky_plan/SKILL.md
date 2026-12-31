@@ -69,6 +69,7 @@ rubber-ducky-plan respond <thread-id> <event-id> --input <response.json>
 rubber-ducky-plan rebut <thread-id> <event-id> --input <rebuttal.json>
 rubber-ducky-plan respond-closure <thread-id> <event-id> --input <closure.json>
 rubber-ducky-plan resume <thread-id> <event-id> --input <summary.json>
+rubber-ducky-plan resolve <thread-id> <event-id> --input <decision.json>
 ```
 
 The `rebut` input carries a `revised_plan` field: a full plan document when any
@@ -94,7 +95,11 @@ Exit codes:
 If the MCP server is configured, workers may use the equivalent
 `rubber_ducky_plan_start`, `rubber_ducky_plan_status`, `rubber_ducky_plan_generate`,
 `rubber_ducky_plan_respond`, `rubber_ducky_plan_rebut`,
-`rubber_ducky_plan_respond_closure`, and `rubber_ducky_plan_resume` tools.
+`rubber_ducky_plan_respond_closure`, `rubber_ducky_plan_resume`, and
+`rubber_ducky_plan_resolve` tools.
+After an escalation, use `resolve` only to record a decision that the human has
+told you. Never decide yourself.
+
 Reuse the same thread and event IDs when switching between CLI and MCP; both
 call the same durable service.
 

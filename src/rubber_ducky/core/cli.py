@@ -35,6 +35,7 @@ from rubber_ducky.core.reviewer_config import (
 from rubber_ducky.core.service import ReviewService
 from rubber_ducky.core.usage import UsageRecorder
 from rubber_ducky.core.version import add_version_option
+from rubber_ducky.dataset.capture import capture_finished
 
 
 class CliInputError(ValueError):
@@ -179,6 +180,8 @@ def build_main(
                 }[arguments.command]
                 event = _read_model(arguments.input, model)
                 state = service.submit(arguments.thread_id, arguments.event_id, event)
+            if arguments.command != "status":
+                capture_finished(service, arguments.thread_id, state)
             emit(_with_usage(_result(arguments.thread_id, state), usage_recorder))
             return 0
         except ReviewNotFound as error:

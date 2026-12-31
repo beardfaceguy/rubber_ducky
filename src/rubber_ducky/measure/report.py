@@ -118,7 +118,7 @@ def _read_journal(folder: Path, groups: dict[tuple[str, _Reviewer], _Group]) -> 
         # One transaction, so every table is read as of the same moment.
         journal.execute("BEGIN")
         modes = {
-            thread_id: _mode(json.loads(request))
+            thread_id: review_mode(json.loads(request))
             for thread_id, request in journal.execute(
                 "SELECT thread_id, request_json FROM reviews"
             )
@@ -141,7 +141,7 @@ def _read_journal(folder: Path, groups: dict[tuple[str, _Reviewer], _Group]) -> 
     return list(modes.values()).count("adr")
 
 
-def _mode(request: dict[str, Any]) -> str:
+def review_mode(request: dict[str, Any]) -> str:
     if "relevant_diff" in request:
         return "code"
     return "plan" if "plan" in request else "adr"

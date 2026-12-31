@@ -28,6 +28,7 @@ rubber-ducky-plan-mcp = "rubber_ducky.plan.mcp_server:run"
 rubber-ducky-adr = "rubber_ducky.adr.cli:run"
 rubber-ducky-adr-mcp = "rubber_ducky.adr.mcp_server:run"
 rubber-ducky-measure = "rubber_ducky.measure.cli:run"
+rubber-ducky-dataset = "rubber_ducky.dataset.cli:run"
 rubber-ducky-mcp = "rubber_ducky.mcp_server:run"
 
 [project.optional-dependencies]

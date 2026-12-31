@@ -16,6 +16,8 @@ below is identical across domains.
 
 - v1.3, added 2026-12-31 — The closure check: the reviewer can confirm fixes
   made after round 3. Reviews that don't request it are unchanged.
+- v1.3, added 2026-12-31 — The human decision: what the operator decided about an
+  escalated review can be recorded.
 - v1.3 — Defined exact round counting, terminal message values, and ID
   allocation, and required reviewer verification before consensus. Generalized
   the reviewed artifact so code and plan domains share one protocol.
@@ -247,6 +249,16 @@ party issues ESCALATE), the worker appends to the log:
 ```
 
 ...then stops work on the task and surfaces the summary to the human operator.
+
+### Human decision
+Once the operator has decided, the worker may record it. This ends the review as
+resolved. Only the operator decides; an agent never fills this in on its own.
+
+```markdown
+## Human Decision
+**Outcome:** sided with the reviewer | sided with the worker | other
+**Decision:** <what the operator decided, in their words>
+```
 
 ---
 
