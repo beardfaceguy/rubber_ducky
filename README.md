@@ -100,7 +100,7 @@ The application's published metadata installs the protocol from one exact commit
 Versions 0.3.0 and older take it from the `main` branch instead, so reinstalling one can bring in a newer protocol.
 In development, the `uv` workspace override uses `packages/rubber-ducky-protocol` from the same checkout instead.
 
-`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr` and `rubber-ducky-mcp` accept it.
+`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr`, `rubber-ducky-measure` and `rubber-ducky-mcp` accept it.
 
 #### Changing the protocol
 
@@ -392,6 +392,40 @@ The counts are stored with the review event and in the audit log. Repeating an e
 ID (with `rubber-ducky-plan review` or a `generate` tool) returns the stored counts;
 they are all `null` for reviews made before 0.2.0. `calls` is `null` for those, and for
 reviews made before 0.4.0 with more than one model call.
+
+Since 0.5.0, the counts of a review that failed after calling the model are stored too,
+in a table of their own. `rubber-ducky-measure report` includes them.
+
+### Measuring reviews
+
+`rubber-ducky-measure report` shows how the concerns of past reviews ended and how many
+tokens the reviews used. It calls no model and changes nothing.
+
+```bash
+rubber-ducky-measure report --workspace /path/to/project --format text
+```
+
+Repeat `--workspace` to add up several projects. Without `--format text` it prints JSON.
+Code and plan reviews are reported apart, and so is each reviewer model. ADR reviews are
+left out.
+
+Each blocking concern is counted once, for the model that raised it:
+
+| Outcome | Meaning |
+| --- | --- |
+| accepted | The worker's last answer was ACCEPT |
+| dropped after a dispute | The last answer was DISPUTE, then the reviewer resolved it |
+| dropped after an explanation | The last answer was CLARIFY, then the reviewer resolved it |
+| unresolved | Answered, not accepted, and still open |
+| unanswered | The worker never answered it |
+
+The two "dropped" rows together are **possible** false alarms. A reviewer can also drop a
+concern that was right, so they are not proof of a mistake. The report also can't show
+bugs that the reviewer missed.
+
+Tokens are given per review, as the median and the total. A review with an unknown count
+is left out of that count and listed under `unknown`, so with many unknowns the total is
+too low. Attempts that failed are included since 0.5.0; older ones were never stored.
 
 ### Going back to an older version
 

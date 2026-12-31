@@ -17,7 +17,7 @@ from rubber_ducky.core.audit import ArtifactConflict
 from rubber_ducky.core.cli import (
     CliInputError,
     JsonArgumentParser,
-    _emit,
+    emit,
     _read_model,
     _result,
 )
@@ -105,16 +105,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 arguments.event_id,
                 _read_model(arguments.input, EscalationSummary),
             )
-        _emit(_result(arguments.thread_id, state))
+        emit(_result(arguments.thread_id, state))
         return 0
     except ReviewNotFound as error:
-        _emit(
+        emit(
             {"ok": False, "error": str(error), "error_type": type(error).__name__},
             stream=sys.stderr,
         )
         return 3
     except (PersistenceConflict, InvalidTransition, ArtifactConflict) as error:
-        _emit(
+        emit(
             {"ok": False, "error": str(error), "error_type": type(error).__name__},
             stream=sys.stderr,
         )
@@ -124,13 +124,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         ValidationError,
         ValueError,
     ) as error:
-        _emit(
+        emit(
             {"ok": False, "error": str(error), "error_type": type(error).__name__},
             stream=sys.stderr,
         )
         return 2
     except Exception as error:  # noqa: BLE001 - CLI boundary must emit JSON.
-        _emit(
+        emit(
             {"ok": False, "error": str(error), "error_type": type(error).__name__},
             stream=sys.stderr,
         )
