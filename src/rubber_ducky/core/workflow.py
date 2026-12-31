@@ -96,6 +96,8 @@ def record_human_decision(
     """Add the human's decision to a graph that ended with an escalation."""
 
     review = graph.get_state(config).values["review"]
+    if review.human_decision == decision:
+        return  # Another process that sent the same decision was faster.
     graph.update_state(
         config,
         {"review": apply_event(review, decision)},

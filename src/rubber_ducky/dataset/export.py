@@ -44,16 +44,26 @@ def export_reviews(
         "without_issues": 0,
         "unreadable": [],
     }
-    lines: dict[str, bytes] = {}
+    # How many messages each entry has, and its line. A copy of a journal can hold
+    # the same review at an earlier point.
+    found: dict[str, tuple[int, bytes]] = {}
     for folder in folders:
         for entry in _entries(folder, privacy, left_out):
             if issues_only and not entry["labels"]["issues_found"]:
                 left_out["without_issues"] += 1
             else:
-                lines[entry["id"]] = encode(entry)
+                length = len(entry["conversation"])
+                if length > found.get(entry["id"], (-1, b""))[0]:
+                    found[entry["id"]] = (length, encode(entry))
     descriptor = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    with os.fdopen(descriptor, "wb") as file:
-        file.writelines(lines.values())
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.writelines(line for _, line in found.values())
+            file.flush()
+            os.fsync(file.fileno())
+    except BaseException:
+        output.unlink()
+        raise
     return {"output": str(output), "left_out": left_out, **corpus_stats(output)}
 
 

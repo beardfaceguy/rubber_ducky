@@ -590,9 +590,11 @@ entry can't be written, the review still succeeds and a warning goes to stderr. 
 reviews and the test reviews of `rubber-ducky-measure` are not collected.
 
 **Privacy.** The file stays on your computer, readable only by your account. With
-`scrub` on, known kinds of keys, passwords, email addresses and home folder names are
-replaced before an entry is written. This can't find everything: names of people,
-projects and accounts stay, and so does a secret that looks like ordinary text.
+`scrub` on, common forms of keys, passwords, email addresses and home folder names are
+replaced before an entry is written. This can't find everything. Names of people,
+projects and accounts stay. So does a secret that nothing marks as one, for example in a
+sentence, or an unquoted `password: letters` without a digit. Sometimes harmless text is
+replaced too.
 `payload: hash` leaves out the code itself, but not what the messages say about it.
 Read the entries before you share them.
 
@@ -607,6 +609,9 @@ Repeat `--workspace` for more projects. `--issues-only`, `--no-scrub` and
 `--payload hash` work like the settings. `rubber-ducky-dataset stats reviews.jsonl`
 counts and measures the entries. In 164 reviews of one project an entry took 30 KB in
 the middle case and 192 KB at most; gzip makes the file about four times smaller.
+
+Collecting needs file locks, which Windows lacks: there it only gives a warning, but
+`export` can still be used.
 
 Nothing is ever uploaded. The file loads with
 `datasets.load_dataset("json", data_files="reviews.jsonl")`.

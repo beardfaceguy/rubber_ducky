@@ -95,7 +95,7 @@ def _execute(
     try:
         state = operation()
         if collect:
-            capture_finished(_service(workspace), thread_id, state)
+            capture_finished(lambda: _service(workspace), thread_id, state)
         return _result(
             thread_id,
             state,

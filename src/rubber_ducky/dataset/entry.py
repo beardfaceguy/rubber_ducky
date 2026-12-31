@@ -60,6 +60,8 @@ def build_entry(
             "payload": request.payload_text(),
         },
         "conversation": [_conversation_item(stored) for stored in history.events],
+        # Scrubbed like the rest, because it repeats the human's decision.
+        "labels": _labels(state),
     }
     if privacy.payload is Payload.HASH:
         for item in (content["request"], *content["conversation"]):
@@ -75,7 +77,6 @@ def build_entry(
         "reviewer": _reviewer(history),
         "protocol_version": request.protocol_version,
         **content,
-        "labels": _labels(state),
         "timing": _timing(history),
         "privacy": {
             "scrubbed": privacy.scrub,

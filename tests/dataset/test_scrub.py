@@ -76,9 +76,107 @@ def test_nested_values_are_scrubbed_and_counted() -> None:
 @pytest.mark.parametrize(
     "piece",
     ["a_", "token_", "KEY", "a.", "a@a.", "://a", "://a:", "Ab1+/", "sk-", "eyJa."]
+    + ["-eyJaaaaaaaa", "-sk-aaaa", "password: ", "a: b=", "cookie: a", "\\n", "+\n"]
+    + ["-----BEGIN PRIVATE KEY-----\n+", "aB3d" * 16 + "\n", "aB3d" * 15 + "\n!"]
     + ["-----BEGIN PRIVATE KEY----- ", "/home/", "bearer ", "password='"],
 )
 def test_long_repetitive_text_is_scrubbed_quickly(piece: str) -> None:
     started = time.process_time()
-    scrub(piece * (100_000 // len(piece)))
+    scrub(piece * (300_000 // len(piece)))
     assert time.process_time() - started < 2
+
+
+MIXED = "aB3dE5fG7hJ9" * 3
+BODY = "\n".join("aB3d" * 16 for _ in range(3))
+BEGIN = fake("-----BEGIN RSA ", "PRIVATE KEY-----")
+END = fake("-----END RSA ", "PRIVATE KEY-----")
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("password: hunter2hunter2", "hunter2hunter2"),
+        ("+  DB_PASSWORD: correcthorse", "correcthorse"),
+        ("curl -H 'X-Api-Key: abcd1234efgh'", "abcd1234efgh"),
+        ("Authorization: token abcd1234efgh", "abcd1234efgh"),
+        ("Cookie: session=abcdefgh; a=b", "abcdefgh"),
+        ("    API_KEY=abcdefgh", "abcdefgh"),
+        ("+      - DB_PASSWORD=abcdefgh", "abcdefgh"),
+        ("API_KEY=abcdefgh  # mine", "abcdefgh"),
+        ("API_KEY=abcdefgh\r\nX=1", "abcdefgh"),
+        ("PGPASSWORD=abcdefgh psql", "abcdefgh"),
+        ("aws_secret_access_key = wJalrXUt/K7MDENG+bPx", "wJalrXUt"),
+        (r"\nAPI_KEY=abcdefgh\nX=1", "abcdefgh"),
+        (r"C:\\Users\\pat\\x", "pat"),
+        ('clientSecret: "abcdefgh"', "abcdefgh"),
+        ('dbPassword = "abcdefgh"', "abcdefgh"),
+        ('password: str = "abcdefgh"', "abcdefgh"),
+        ('password = f"abcdefgh"', "abcdefgh"),
+        ('password = b"abcdefgh"', "abcdefgh"),
+        ('password = """abcdefgh"""', "abcdefgh"),
+        ('password = "abc\'defgh"', "defgh"),
+        ('os.environ["API_KEY"] = "abcdefgh"', "abcdefgh"),
+        ('monkeypatch.setenv("API_KEY", "abcdefgh")', "abcdefgh"),
+        ("redis://:abcdefgh@host", "abcdefgh"),
+        ("postgres://bob:abc/defgh@host/x", "defgh"),
+        ("https://x.example/a?api_key=abcdefgh&b=1", "abcdefgh"),
+        ("Server=db;Password=abcdefgh;Port=1", "abcdefgh"),
+        (fake("https://hooks.slack", ".com/services/T01/B02/") + MIXED, MIXED),
+        (fake("npm", "_") + MIXED, MIXED),
+        ('passphrase = "abcdefgh"', "abcdefgh"),
+        (f"{BEGIN}\n{BODY}\n{END}", "aB3d"),
+        (f"+{BEGIN}\n+" + BODY.replace("\n", "\n+"), "aB3d"),
+        (f"{BEGIN}\n{BODY}\n{END}".replace("\n", r"\n"), "aB3d"),
+        ("+" + BODY.replace("\n", "\n+") + f"\n+{END}", "aB3d"),
+        (f"{BEGIN}\n{BODY}\n{END}".replace("KEY-", "KEY BLOCK-"), "aB3d"),
+    ],
+)
+def test_other_ways_to_write_a_secret(text: str, secret: str) -> None:
+    scrubbed, count = scrub(text)
+
+    assert secret not in scrubbed
+    assert count == 1
+    assert scrub(scrubbed) == (scrubbed, 0)
+
+
+def test_code_after_a_mention_of_a_private_key_stays() -> None:
+    text = f'+if "{BEGIN}" in text:\n+    reject()\n+def important():\n+    return 1'
+
+    assert scrub(text) == (text, 0)
+
+
+def test_code_after_a_cut_off_private_key_stays() -> None:
+    scrubbed, _ = scrub(f"+{BEGIN}\n+{BODY.splitlines()[0]}\n+def important():")
+
+    assert scrubbed == "+[private key]\n+def important():"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sk_buff_alloc_with_frags(x)",
+        "pk_user_accounts_table_name",
+        "Basic authentication-middleware",
+        "+MONKEY=bananas",
+        "    CONFIG_KEY_SEND: writes.extend,",
+        "KEYBOARD_LAYOUT=german",
+        "fetch('/home/index.html')",
+        "git@github.com:org/repo",
+        "https://registry:4873/@types/node",
+        "+token: str",
+        "+    password: SecretStr,",
+        "api_key: Optional[str] = None",
+        "+token = sha256(data1)",
+        "+    token=self.token2.value,",
+        "token_count = 123456789",
+        "API_KEY=${LLM_PROVIDER_KEY}",
+        "API_KEY: ${{ secrets.API_KEY }}",
+        'password = f"{password}"',
+        '{"password", "api_key", "secret"}',
+        "password: string;",
+        "the token is refreshed, and the password: required",
+        "//" * 35 + "\n" + "//" * 35,
+    ],
+)
+def test_other_ordinary_text_stays_as_it_is(text: str) -> None:
+    assert scrub(text) == (text, 0)

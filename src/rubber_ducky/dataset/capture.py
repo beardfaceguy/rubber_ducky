@@ -1,6 +1,7 @@
 """Collect a review when it finishes, if the user turned that on."""
 
 import logging
+from collections.abc import Callable
 
 from rubber_ducky_protocol.lifecycle import ReviewState, replay_review
 
@@ -16,7 +17,7 @@ _DOMAINS = {ReviewRequest: "code", PlanReviewRequest: "plan"}
 
 
 def capture_finished(
-    service: ReviewService, thread_id: str, state: ReviewState
+    open_service: Callable[[], ReviewService], thread_id: str, state: ReviewState
 ) -> None:
     """Add a finished code or plan review to the corpus.
 
@@ -25,14 +26,17 @@ def capture_finished(
     is already stored, and ``export`` can collect it later.
     """
 
-    domain = _DOMAINS.get(service.request_model)
-    if domain is None or state.status not in FINISHED:
+    if state.status not in FINISHED:
         return
     try:
         config = load_dataset_config()
         if config.capture is Capture.OFF:
             return
-        with corpus.locked(config.corpus_path):
+        service = open_service()
+        domain = _DOMAINS[service.request_model]
+        # A linked corpus stays linked, and shares the lock of its target.
+        path = config.corpus_path.resolve()
+        with corpus.locked(path):
             # Read under the lock, so that an older state can't replace a newer.
             history = service.store.load_history(thread_id)
             latest = replay_review(
@@ -42,6 +46,6 @@ def capture_finished(
             )
             entry = build_entry(domain, thread_id, history, latest, config)
             if config.capture is Capture.ALL or entry["labels"]["issues_found"]:
-                corpus.put(config.corpus_path, entry)
+                corpus.put(path, entry)
     except Exception as error:  # noqa: BLE001 - see the docstring.
         _log.warning("review %r was not added to the dataset: %s", thread_id, error)

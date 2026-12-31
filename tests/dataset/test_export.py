@@ -1,7 +1,10 @@
 import json
+import shutil
 import sqlite3
 from hashlib import sha256
 from pathlib import Path
+
+import pytest
 
 from rubber_ducky.dataset.cli import main
 from tests.dataset.support import DECISION, approved, approved_plan, escalated, start
@@ -132,3 +135,35 @@ def test_stats_measure_the_size_of_the_entries(tmp_path: Path, capsys) -> None:
     assert result["bytes"]["median"] == 25
     assert result["bytes"]["largest"] == 40
     assert 0 < result["bytes"]["gzip_total"]
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+def test_the_newest_copy_of_a_review_is_exported(
+    tmp_path, capsys, newest_first
+) -> None:
+    new, old = tmp_path / "new", tmp_path / "old"
+    service = escalated(new)
+    shutil.copytree(new, old)
+    service.submit("thread", "decision", DECISION)
+    output = tmp_path / "out.jsonl"
+    folders = [new, old] if newest_first else [old, new]
+
+    arguments = [part for folder in folders for part in ("--workspace", folder)]
+    run(capsys, "export", *arguments, "--output", output)
+
+    (line,) = output.read_text().splitlines()
+    assert json.loads(line)["labels"]["final_status"] == "resolved"
+
+
+def test_a_failed_export_leaves_no_partial_file(tmp_path, capsys, monkeypatch) -> None:
+    approved(tmp_path)
+    output = tmp_path / "out.jsonl"
+
+    def full(_descriptor):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("rubber_ducky.dataset.export.os.fsync", full)
+    code, result = run(capsys, "export", "--workspace", tmp_path, "--output", output)
+
+    assert (code, result["error"]) == (2, "disk full")
+    assert not output.exists()

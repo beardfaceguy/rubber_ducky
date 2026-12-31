@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -7,7 +8,9 @@ import pytest
 
 from rubber_ducky.code.cli import main as code_main
 from rubber_ducky.dataset.capture import capture_finished
+from rubber_ducky.dataset.corpus import locked
 from rubber_ducky.mcp_server import server
+from rubber_ducky_protocol.models import HumanDecision
 from tests.dataset.support import (
     DECISION,
     approval,
@@ -34,7 +37,7 @@ def entries(corpus: Path) -> list[dict]:
 
 
 def capture(service, thread: str = "thread") -> None:
-    capture_finished(service, thread, service.status(thread))
+    capture_finished(lambda: service, thread, service.status(thread))
 
 
 def test_an_entry_holds_the_whole_review(tmp_path: Path, corpus: Path) -> None:
@@ -194,3 +197,49 @@ def test_mcp_collects_finished_code_and_plan_reviews(tmp_path, corpus) -> None:
         asyncio.run(server.call_tool(f"rubber_ducky_{mode}_respond", arguments))
 
     assert [entry["domain"] for entry in entries(corpus)] == ["code", "plan"]
+
+
+def test_nothing_that_was_scrubbed_is_left_in_another_field(tmp_path, corpus) -> None:
+    service = escalated(tmp_path)
+    decision = HumanDecision(outcome="other", decision="Ask pat@example.com.")
+    service.submit("thread", "decision", decision)
+
+    capture(service)
+
+    assert "pat@example.com" not in corpus.read_text()
+    assert entries(corpus)[0]["labels"]["human_decision"]["decision"] == "Ask [email]."
+
+
+def test_a_review_that_cannot_be_opened_again_is_still_a_success(
+    tmp_path: Path, corpus: Path, caplog
+) -> None:
+    def broken():
+        raise sqlite3.OperationalError("database is locked")
+
+    service = approved(tmp_path)
+    capture_finished(broken, "thread", service.status("thread"))
+
+    assert "database is locked" in caplog.text
+
+
+def test_a_linked_corpus_stays_linked(tmp_path: Path, corpus: Path) -> None:
+    target = tmp_path / "elsewhere.jsonl"
+    target.touch()
+    corpus.parent.mkdir()
+    corpus.symlink_to(target)
+
+    capture(approved(tmp_path))
+
+    assert corpus.is_symlink()
+    assert len(entries(target)) == 1
+
+
+def test_a_busy_corpus_does_not_hold_up_a_review(
+    tmp_path: Path, corpus: Path, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr("rubber_ducky.dataset.corpus.LOCK_TIMEOUT_SECONDS", 0.1)
+    with locked(corpus):
+        capture(approved(tmp_path))
+
+    assert "in use" in caplog.text
+    assert not corpus.exists()

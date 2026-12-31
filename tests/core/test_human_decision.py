@@ -14,6 +14,7 @@ from rubber_ducky.code.cli import main as code_main
 from rubber_ducky.code.models import ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
 from rubber_ducky.core.persistence import sqlite_review_checkpointer
+from rubber_ducky.core.workflow import build_review_graph, record_human_decision
 from rubber_ducky.mcp_server import server
 from rubber_ducky.plan.cli import main as plan_main
 from rubber_ducky.plan.models import PlanReviewRequest
@@ -202,3 +203,22 @@ def test_a_review_without_a_decision_does_not_name_one(tmp_path: Path) -> None:
     state = code_review(tmp_path).status("thread")
 
     assert "human_decision" not in state.model_dump()
+
+
+def test_a_decision_another_process_just_applied_is_not_an_error(tmp_path) -> None:
+    service = code_review(tmp_path)
+    decision = HumanDecision(**DECISION)
+    state = service.submit("thread", "decision", decision)
+    config = {"configurable": {"thread_id": "thread"}}
+
+    with sqlite_review_checkpointer(
+        service.database_path, service.checkpoint_types
+    ) as saver:
+        graph = build_review_graph(
+            saver,
+            state_cls=service.state_model,
+            additional_types=service.checkpoint_types,
+        )
+        record_human_decision(graph, config, decision)
+
+        assert graph.get_state(config).values["review"] == state

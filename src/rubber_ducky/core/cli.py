@@ -181,7 +181,7 @@ def build_main(
                 event = _read_model(arguments.input, model)
                 state = service.submit(arguments.thread_id, arguments.event_id, event)
             if arguments.command != "status":
-                capture_finished(service, arguments.thread_id, state)
+                capture_finished(lambda: service, arguments.thread_id, state)
             emit(_with_usage(_result(arguments.thread_id, state), usage_recorder))
             return 0
         except ReviewNotFound as error:
