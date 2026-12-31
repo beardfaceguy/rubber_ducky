@@ -153,14 +153,3 @@ def test_matching_again_adds_to_the_tokens_already_used(tmp_path) -> None:
     assert judgement.outcome == "bug"
     # The first attempt's tokens are unknown, so the sum is too.
     assert judgement.usage.input_tokens is None
-
-
-def test_discarded_reviews_are_gone_with_their_judgements(tmp_path) -> None:
-    store = new_store(tmp_path / "run")
-    save(store, "one", ["bug"])
-    save(store, "two", [None])
-
-    store.discard_reviews([("one", 1)])
-
-    assert [item.case_id for item in store.reviews()] == ["two"]
-    assert [item.case_id for item in store.judgements()] == ["two"]

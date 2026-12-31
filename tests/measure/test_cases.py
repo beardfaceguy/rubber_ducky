@@ -111,6 +111,16 @@ def test_a_case_without_a_request_is_named(tmp_path) -> None:
         load_cases(folder)
 
 
+def test_a_request_without_its_case_file_is_named(tmp_path) -> None:
+    folder = write_case_set(
+        tmp_path, case("one", "escaped", "bug"), case("two", "clean")
+    )
+    (folder / "two" / "case.toml").rename(folder / "two" / "case.tml")
+
+    with pytest.raises(InvalidCaseSet, match=r"two: .*case\.toml"):
+        load_cases(folder)
+
+
 def test_a_file_that_cannot_be_parsed_is_named(tmp_path) -> None:
     folder = write_case_set(tmp_path, case("one", "escaped", "bug"))
     (folder / "one" / "case.toml").write_text("group = ")

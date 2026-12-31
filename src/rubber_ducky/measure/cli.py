@@ -7,12 +7,12 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from rubber_ducky.core.cli import JsonArgumentParser, emit, parse_options
+from rubber_ducky.core.cli import CliInputError, JsonArgumentParser, emit, parse_options
 from rubber_ducky.core.reviewer_config import ReviewerModelConfig, load_reviewer_config
 from rubber_ducky.core.version import add_version_option
 from rubber_ducky.measure.cases import check_cases, load_cases, unchecked_cases
 from rubber_ducky.measure.report import build_report
-from rubber_ducky.measure.run import estimate, open_run, run_cases
+from rubber_ducky.measure.run import estimate, open_run, run_cases, unmatched
 from rubber_ducky.measure.scores import compare, score
 from rubber_ducky.measure.store import Judgement, ResultsStore
 from rubber_ducky.measure.text import report_text, results_text
@@ -108,17 +108,19 @@ def _run(arguments: Namespace) -> None:
     case_set = load_cases(arguments.cases)
     reviewer = _model(arguments, "")
     matcher = _model(arguments, "matcher_")
+    _check_keys(arguments, reviewer, matcher)
     folder = arguments.results.resolve()
     if not arguments.yes:
-        done = set()
+        done, waiting = set(), []
         if folder.exists() and any(folder.iterdir()):
             store = open_run(case_set, folder, reviewer, matcher, arguments.repeat)
             done = {(record.case_id, record.repeat) for record in store.reviews()}
+            waiting = [item.case_id for item in unmatched(store)]
         emit(
             {
                 "ok": True,
                 "started": False,
-                "estimate": estimate(case_set, arguments.repeat, done),
+                "estimate": estimate(case_set, arguments.repeat, done, waiting),
                 "unchecked_cases": unchecked_cases(case_set),
             }
         )
@@ -134,9 +136,7 @@ def _run(arguments: Namespace) -> None:
             "results": str(folder),
             "finished": len(reviews) - failed,
             "failed": failed,
-            "unjudged": sum(
-                judgement.outcome == "unjudged" for judgement in store.judgements()
-            ),
+            "unjudged": len(unmatched(store)),
         }
     )
 
@@ -148,6 +148,26 @@ def _model(arguments: Namespace, prefix: str) -> ReviewerModelConfig:
         model=values[f"{prefix}model"],
         api_key_env=values[f"{prefix}api_key_env"],
         options=parse_options(values[f"{prefix}option"]),
+    )
+
+
+def _check_keys(
+    arguments: Namespace, reviewer: ReviewerModelConfig, matcher: ReviewerModelConfig
+) -> None:
+    """Refuse to send one key to two places unless both options name it."""
+
+    named = arguments.api_key_env and arguments.matcher_api_key_env
+    same_place = (reviewer.provider, reviewer.options.get("base_url")) == (
+        matcher.provider,
+        matcher.options.get("base_url"),
+    )
+    key = reviewer.api_key_env
+    if named or same_place or key is None or key != matcher.api_key_env:
+        return
+    raise CliInputError(
+        f"the reviewer and the matcher have different providers or addresses, but both "
+        f"would get the key in {key}; name each key with --api-key-env and "
+        "--matcher-api-key-env"
     )
 
 
@@ -176,9 +196,7 @@ def _rule(arguments: Namespace) -> None:
 
 
 def _describe(store: ResultsStore, judgement: Judgement) -> dict[str, Any]:
-    (case,) = [
-        case for case in store.settings.cases if case.id == judgement.case_id
-    ]
+    (case,) = [case for case in store.settings.cases if case.id == judgement.case_id]
     description = asdict(judgement)
     del description["usage"]
     return {**description, "group": case.group, "known_bugs": case.bugs}

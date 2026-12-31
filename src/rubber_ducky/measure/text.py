@@ -92,9 +92,7 @@ _COMPARISON_LABELS = (
 
 
 def results_text(results: dict[str, Any]) -> str:
-    blocks = [
-        _run_text(number, run) for number, run in enumerate(results["runs"], 1)
-    ]
+    blocks = [_run_text(number, run) for number, run in enumerate(results["runs"], 1)]
     blocks += [_comparison_text(item) for item in results.get("comparisons", [])]
     return "\n\n".join(blocks) + "\n"
 

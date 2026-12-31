@@ -34,9 +34,7 @@ def summarize_tokens(
     summary: dict[str, dict[str, float | int | None]] = {}
     for name in COUNTS:
         known = [
-            count
-            for review in reviews
-            if (count := getattr(review, name)) is not None
+            count for review in reviews if (count := getattr(review, name)) is not None
         ]
         summary[name] = {
             "median": median(known) if known else None,

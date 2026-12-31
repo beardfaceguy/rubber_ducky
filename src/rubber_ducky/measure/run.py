@@ -3,7 +3,8 @@
 import json
 import sqlite3
 import sys
-from collections.abc import Callable, Collection
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable
 from importlib.metadata import version
 from pathlib import Path
 
@@ -45,6 +46,8 @@ _BAD_ANSWERS = (
     UnusableReviewerAnswer,
     OutputParserException,
 )
+# HTTP statuses for a request that is wrong in itself, such as one that is too long.
+_REJECTED_REQUEST = (400, 413, 422)
 
 
 class RunStopped(RuntimeError):
@@ -55,8 +58,13 @@ def estimate(
     case_set: CaseSet,
     repeat: int,
     done: Collection[tuple[str, int]] = (),
+    unmatched: Iterable[str] = (),
 ) -> dict[str, int]:
-    """Guess the tokens of the reviews that are not done yet."""
+    """Guess the tokens of what is left to do.
+
+    ``unmatched`` has the case ID of each concern of a finished review that the
+    matcher still has to look at.
+    """
 
     totals = dict.fromkeys(
         (
@@ -68,6 +76,7 @@ def estimate(
         ),
         0,
     )
+    waiting = Counter(unmatched)
     for case in case_set.cases:
         reviews = sum((case.id, number) not in done for number in _repeats(repeat))
         request = json.dumps(case.request.model_dump(mode="json"), ensure_ascii=False)
@@ -77,7 +86,7 @@ def estimate(
         )
         totals["review_output_tokens"] += reviews * _REVIEW_OUTPUT_TOKENS
         if case.bugs:
-            matches = reviews * _MATCHES_PER_REVIEW
+            matches = reviews * _MATCHES_PER_REVIEW + waiting[case.id]
             totals["matcher_input_tokens"] += matches * (
                 _tokens(case.request.relevant_diff) + _MATCH_PROMPT_TOKENS
             )
@@ -156,7 +165,7 @@ def run_cases(
         # Both now, so that a missing key is found before anything is paid for.
         factory.create(reviewer)
         run = _Run(case_set, store, reviewer, factory.create(matcher), factory)
-        run.match_concerns()
+        run.match_concerns(unmatched(store))
         done = {(record.case_id, record.repeat) for record in store.reviews()}
         planned = [
             (case, number)
@@ -168,7 +177,23 @@ def run_cases(
                 continue
             result = run.review(case, number)
             progress(f"{position}/{len(planned)} {_thread_id(case, number)}: {result}")
-            run.match_concerns()
+            # Not the older ones again: each try costs a call or two.
+            run.match_concerns(
+                item
+                for item in unmatched(store)
+                if (item.case_id, item.repeat) == (case.id, number)
+            )
+        run.finish()
+
+
+def unmatched(store: ResultsStore) -> list[Judgement]:
+    """Return the concerns that neither the matcher nor a person has judged."""
+
+    return [
+        item
+        for item in store.judgements()
+        if item.outcome == "unjudged" and item.ruling is None
+    ]
 
 
 def _thread_id(case: Case, number: int) -> str:
@@ -191,8 +216,11 @@ class _Run:
         self._factory = factory
         # A workspace of its own keeps real review journals out of it.
         self._service = CodeReviewService(store.folder / "workspace")
-        self._outages = 0
-        self._failed_in_outage: list[tuple[str, int]] = []
+        self._matcher_outages = 0
+        # Failures that may only mean that the provider is down. They become
+        # results once the reviewer answers again; until then nothing is saved,
+        # so continuing after a stop of any kind tries them again.
+        self._pending: list[tuple[ReviewRecord, Exception]] = []
 
     def review(self, case: Case, number: int) -> str:
         """Do one review, keep its result, and describe it in a few words."""
@@ -215,33 +243,54 @@ class _Run:
             # Without a call, or with the answer stored, the review didn't fail.
             if usage is None or self._service.store.has_event_id(thread_id, _EVENT_ID):
                 raise
-            self._store.save_review(
-                ReviewRecord(
-                    case.id, number, type(error).__name__, str(error), usage
-                ),
-                None,
+            record = ReviewRecord(
+                case.id, number, type(error).__name__, str(error), usage
             )
-            self._count_failure(error, (case.id, number))
+            if isinstance(error, _BAD_ANSWERS):
+                self._save_pending()
+                self._store.save_review(record, None)
+            else:
+                self._pending.append((record, error))
+                if len(self._pending) == _MAX_OUTAGES_IN_A_ROW:
+                    raise _stopped(len(self._pending), error) from error
             return f"failed, {type(error).__name__}"
 
         usage = recorder.usage
         assert usage is not None  # A review was generated, or restored with its usage.
         (response,) = state.responses
+        self._save_pending()
         self._store.save_review(
             ReviewRecord(case.id, number, None, None, usage), response
         )
-        self._answered()
         return (
             f"{len(response.blocking_concerns)} blocking, "
             f"{len(response.suggestions)} suggestions"
         )
 
-    def match_concerns(self) -> None:
-        """Match every concern that is still unjudged."""
+    def finish(self) -> None:
+        """Settle the failures that no later answer has explained."""
 
-        for judgement in self._store.judgements():
-            if judgement.outcome == "unjudged":
-                self._match(judgement)
+        if not self._pending:
+            return
+        # Requests the provider refuses while it answers others would fail again.
+        answered = any(record.error_type is None for record in self._store.reviews())
+        if answered and all(
+            getattr(error, "status_code", None) in _REJECTED_REQUEST
+            for _, error in self._pending
+        ):
+            self._save_pending()
+            return
+        error = self._pending[-1][1]
+        raise _stopped(len(self._pending), error) from error
+
+    def _save_pending(self) -> None:
+        for record, _error in self._pending:
+            self._store.save_review(record, None)
+        self._pending = []
+
+    def match_concerns(self, judgements: Iterable[Judgement]) -> None:
+        for judgement in judgements:
+            self._match(judgement)
 
     def _match(self, judgement: Judgement) -> None:
         recorder = UsageRecorder()
@@ -262,7 +311,12 @@ class _Run:
                 f"{type(error).__name__}: {error}",
                 recorder.usage,
             )
-            self._count_failure(error)
+            if isinstance(error, _BAD_ANSWERS):
+                self._matcher_outages = 0
+                return
+            self._matcher_outages += 1
+            if self._matcher_outages == _MAX_OUTAGES_IN_A_ROW:
+                raise _stopped(self._matcher_outages, error) from error
             return
         self._store.save_match(
             judgement.id,
@@ -271,27 +325,12 @@ class _Run:
             match.reason,
             recorder.usage,
         )
-        self._answered()
+        self._matcher_outages = 0
 
-    def _answered(self) -> None:
-        self._outages = 0
-        self._failed_in_outage = []
 
-    def _count_failure(
-        self, error: Exception, review: tuple[str, int] | None = None
-    ) -> None:
-        if isinstance(error, _BAD_ANSWERS):
-            self._answered()
-            return
-        self._outages += 1
-        if review is not None:
-            self._failed_in_outage.append(review)
-        if self._outages < _MAX_OUTAGES_IN_A_ROW:
-            return
-        # These say nothing about the model, so continuing tries them again.
-        self._store.discard_reviews(self._failed_in_outage)
-        raise RunStopped(
-            f"stopped after {self._outages} failures in a row that were not about the "
-            f"answer; run the same command to continue. Last error: "
-            f"{type(error).__name__}: {error}"
-        ) from error
+def _stopped(failures: int, error: Exception) -> RunStopped:
+    count = "1 failure" if failures == 1 else f"{failures} failures in a row"
+    return RunStopped(
+        f"stopped after {count} that may not be about the model's answers; run the "
+        f"same command to continue. Last error: {type(error).__name__}: {error}"
+    )

@@ -489,20 +489,26 @@ with `known_concerns`, which could give the bug away.
 
 ```bash
 rubber-ducky-measure run --cases ~/cases --results ~/results/model-a \
-  --provider openai --model MODEL --option 'max_tokens=16000' \
-  --matcher-provider anthropic --matcher-model OTHER_MODEL
+  --provider openai --model MODEL --api-key-env OPENAI_API_KEY \
+  --option 'max_tokens=16000' \
+  --matcher-provider anthropic --matcher-model OTHER_MODEL \
+  --matcher-api-key-env ANTHROPIC_API_KEY
 ```
 
 This only prints an estimate of the tokens. Add `--yes` to make the calls.
 
 - Every case is reviewed three times; change that with `--repeat`.
 - The reviewer settings in `config.json` are not used, because the models are named here.
-  Give options such as `base_url` with `--option` and `--matcher-option`, and another key
-  name with `--api-key-env` and `--matcher-api-key-env`.
-- Run the same command again to continue an interrupted run. Finished reviews are not
-  repeated, and neither are reviews that failed because of the model's answer.
-- After three failures in a row that are not about the answer, such as a refused key, the
-  run stops. Continuing tries those reviews again.
+  Give options such as `base_url` with `--option` and `--matcher-option`.
+- `--api-key-env` and `--matcher-api-key-env` name the environment variables that hold the
+  keys. When the two models have different providers or addresses, one key is only sent to
+  both if you name it in both options.
+- Run the same command again to continue an interrupted run. Saved reviews, failed ones
+  included, are not repeated.
+- A failure that isn't about the answer, such as a refused connection, is only saved once
+  the model answers again. After three in a row, or if the run ends with one, the run stops
+  as unfinished, and continuing tries those reviews again.
+- The tokens of a review that was interrupted or tried again are not in the results.
 
 The matcher is a second model that decides which known bug, if any, each concern describes.
 Use the same one for every model you compare, and preferably not one of those models.

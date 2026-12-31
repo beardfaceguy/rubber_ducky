@@ -1,7 +1,7 @@
 """The results folder of one test run: settings, reviews, judgements, rulings."""
 
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -106,7 +106,6 @@ _SCHEMA = """
         ruling_bug_id TEXT,
         UNIQUE (case_id, repeat, concern_id),
         FOREIGN KEY (case_id, repeat) REFERENCES reviews(case_id, repeat)
-            ON DELETE CASCADE
     );
 """
 
@@ -185,11 +184,15 @@ class ResultsStore:
         finally:
             lock.close()
 
-    def save_review(self, record: ReviewRecord, response: ReviewResponse | None) -> None:
+    def save_review(
+        self, record: ReviewRecord, response: ReviewResponse | None
+    ) -> None:
         """Keep a review and one judgement for each of its concerns."""
 
         concerns = (
-            [] if response is None else [*response.blocking_concerns, *response.suggestions]
+            []
+            if response is None
+            else [*response.blocking_concerns, *response.suggestions]
         )
         # Without a known bug there is nothing to match.
         outcome, reason = (
@@ -226,14 +229,6 @@ class ResultsStore:
                     )
                     for concern in concerns
                 ],
-            )
-
-    def discard_reviews(self, keys: Iterable[tuple[str, int]]) -> None:
-        """Forget reviews, so that continuing the run does them again."""
-
-        with self._connect() as connection:
-            connection.executemany(
-                "DELETE FROM reviews WHERE case_id = ? AND repeat = ?", list(keys)
             )
 
     def save_match(

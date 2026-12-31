@@ -8,6 +8,7 @@ from rubber_ducky.core.reviewer_config import ReviewerModelConfig
 from rubber_ducky.measure.cases import load_cases
 from rubber_ducky.measure.cli import main
 from rubber_ducky.measure.run import RunStopped, estimate, open_run, run_cases
+from rubber_ducky.measure.scores import score
 from rubber_ducky.measure.store import ResultsError, ResultsStore
 from tests.measure.case_support import case, write_case_set
 from tests.measure.run_support import (  # noqa: F401 - the fixture is used by name.
@@ -226,9 +227,9 @@ def test_three_provider_failures_stop_the_run_and_are_tried_again_later(
 def test_an_answer_between_failures_keeps_the_run_going(
     tmp_path, cases, models
 ) -> None:
-    # The order is one, three, two; "three" answers each time.
+    # The order is one, three, two; "two" answers each time.
     models.reviews["one"] = ConnectionError("refused")
-    models.reviews["two"] = ConnectionError("refused")
+    models.reviews["three"] = ConnectionError("refused")
 
     store = run(cases, tmp_path / "run")
 
@@ -342,3 +343,164 @@ def test_the_estimate_refuses_the_results_of_another_run(
     assert main(arguments(cases, tmp_path / "run")) == 2
 
     assert "repeat" in json.loads(capsys.readouterr().err)["error"]
+
+
+UNUSABLE_MATCH = {"reason": "Bad ID.", "bug_id": "made-up"}
+
+
+def test_an_unusable_match_is_not_paid_for_again_after_every_review(
+    tmp_path, cases, models
+) -> None:
+    models.matches["Slow."] = UNUSABLE_MATCH
+
+    run(cases, tmp_path / "run")
+
+    # Each repeat: 1 call for "Crashes.", 2 for "Slow." and 1 for "Rename it."
+    assert len(models.match_prompts) == 8
+
+
+def test_a_concern_a_person_ruled_on_is_not_matched_again(
+    tmp_path, cases, models, capsys
+) -> None:
+    models.matches["Slow."] = UNUSABLE_MATCH
+    store = run(cases, tmp_path / "run", repeat=3)
+    for item in store.judgements():
+        if item.outcome == "unjudged":
+            store.rule(item.id, "real")
+    calls = len(models.match_prompts)
+
+    assert main(arguments(cases, tmp_path / "run", "--yes")) == 0
+
+    assert len(models.match_prompts) == calls
+    assert json.loads(capsys.readouterr().out)["unjudged"] == 0
+
+
+def test_a_matchers_answers_do_not_hide_that_the_reviewer_is_down(
+    tmp_path, models
+) -> None:
+    names = [f"case-{letter}" for letter in "abcdef"]
+    down = ConnectionError("reviewer down")
+    models.reviews = {name: down for name in names}
+    models.reviews["case-a"] = review("Slow.")
+    models.matches["Slow."] = UNUSABLE_MATCH
+    folder = write_case_set(tmp_path, *(case(name, "escaped", "bug") for name in names))
+
+    with pytest.raises(RunStopped, match="reviewer down"):
+        run(folder, tmp_path / "run", repeat=1)
+
+    saved = ResultsStore.open(tmp_path / "run").reviews()
+    assert [item.case_id for item in saved] == ["case-a"]
+
+
+def test_an_outage_at_the_end_leaves_the_run_unfinished(
+    tmp_path, cases, models
+) -> None:
+    # "two" is the last case.
+    models.reviews["two"] = ConnectionError("refused")
+    with pytest.raises(RunStopped, match="refused"):
+        run(cases, tmp_path / "run", repeat=1)
+    assert score(ResultsStore.open(tmp_path / "run"))["complete"] is False
+
+    models.reviews["two"] = review()
+    store = run(cases, tmp_path / "run", repeat=1)
+
+    assert score(store)["complete"] is True
+    assert [item.error_type for item in store.reviews()] == [None] * 3
+
+
+def test_failures_before_an_interruption_are_tried_again(
+    tmp_path, cases, models
+) -> None:
+    def interrupt(number):
+        if number == 3:
+            raise KeyboardInterrupt
+
+    working = models.reviews
+    models.reviews = dict.fromkeys(working, ConnectionError("refused"))
+    models.on_review = interrupt
+    with pytest.raises(KeyboardInterrupt):
+        run(cases, tmp_path / "run", repeat=1)
+
+    models.reviews = working
+    store = run(cases, tmp_path / "run", repeat=1)
+
+    assert [item.error_type for item in store.reviews()] == [None] * 3
+
+
+class RequestRejected(Exception):
+    status_code = 400
+
+
+def test_a_request_the_provider_always_rejects_does_not_block_the_run(
+    tmp_path, cases, models
+) -> None:
+    # Such as a change too long for this model; trying again can't help.
+    models.reviews["two"] = RequestRejected("too long")
+
+    store = run(cases, tmp_path / "run", repeat=1)
+
+    assert [item.error_type for item in store.reviews()] == [
+        None,
+        None,
+        "RequestRejected",
+    ]
+
+
+def test_rejected_requests_without_any_answer_are_not_results(
+    tmp_path, models
+) -> None:
+    models.reviews = {"one": RequestRejected("unknown model")}
+    folder = write_case_set(tmp_path, case("one", "escaped", "bug"))
+
+    with pytest.raises(RunStopped, match="unknown model"):
+        run(folder, tmp_path / "run", repeat=2)
+
+    assert ResultsStore.open(tmp_path / "run").reviews() == []
+
+
+def test_the_estimate_counts_the_concerns_still_to_match(
+    tmp_path, cases, models, capsys
+) -> None:
+    models.matches["Slow."] = UNUSABLE_MATCH
+    run(cases, tmp_path / "run", repeat=3)
+
+    assert main(arguments(cases, tmp_path / "run")) == 0
+
+    output = json.loads(capsys.readouterr().out)["estimate"]
+    assert output["reviews"] == 0
+    assert output["matcher_output_tokens"] == 3 * 150
+
+
+def two_providers(cases, folder, *extra) -> list[str]:
+    return [
+        "run", "--cases", str(cases), "--results", str(folder),
+        "--provider", "openai", "--model", "a",
+        "--matcher-provider", "anthropic", "--matcher-model", "b", *extra,
+    ]
+
+
+def test_one_key_is_not_sent_to_two_providers_by_accident(
+    tmp_path, cases, capsys
+) -> None:
+    folder = tmp_path / "run"
+    assert main(two_providers(cases, folder)) == 2
+    assert "LLM_PROVIDER_KEY" in json.loads(capsys.readouterr().err)["error"]
+
+    assert main(two_providers(cases, folder, "--matcher-api-key-env", "OTHER")) == 0
+    # A gateway may take the same key for both; naming it twice says so.
+    shared = ["--api-key-env", "SHARED", "--matcher-api-key-env", "SHARED"]
+    assert main(two_providers(cases, folder, *shared)) == 0
+
+
+def test_one_key_is_not_sent_to_two_addresses_by_accident(
+    tmp_path, cases, capsys
+) -> None:
+    same_provider = [
+        "run", "--cases", str(cases), "--results", str(tmp_path / "run"),
+        "--provider", "openai", "--model", "a",
+        "--matcher-provider", "openai", "--matcher-model", "b",
+    ]
+    address = ["--option", 'base_url="https://gateway.example"']
+
+    assert main(same_provider) == 0
+    assert main([*same_provider, *address]) == 2

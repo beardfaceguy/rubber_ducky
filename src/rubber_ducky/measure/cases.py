@@ -123,7 +123,11 @@ def load_cases(folder: Path) -> CaseSet:
     if not case_set_file.is_file():
         raise InvalidCaseSet(f"not a case set, {case_set_file} is missing")
     case_folders = sorted(path.parent for path in folder.glob(f"*/{_CASE_FILE}"))
-    problems: list[str] = []
+    problems = [
+        f"{path.parent.name}: {_CASE_FILE} is missing"
+        for path in sorted(folder.glob(f"*/{_REQUEST_FILE}"))
+        if path.parent not in case_folders
+    ]
     cases: list[Case] = []
     for case_folder in case_folders:
         try:

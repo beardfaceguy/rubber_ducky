@@ -108,9 +108,7 @@ def _group_result(mode: str, reviewer: _Reviewer, group: _Group) -> dict[str, An
     }
 
 
-def _read_journal(
-    folder: Path, groups: dict[tuple[str, _Reviewer], _Group]
-) -> int:
+def _read_journal(folder: Path, groups: dict[tuple[str, _Reviewer], _Group]) -> int:
     """Add one journal's reviews to the groups; return how many ADRs it holds."""
 
     path = folder / "rubber_ducky" / "reviews.sqlite"
