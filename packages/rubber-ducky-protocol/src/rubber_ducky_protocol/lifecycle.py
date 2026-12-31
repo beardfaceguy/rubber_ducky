@@ -10,6 +10,7 @@ from rubber_ducky_protocol.models import (
     ClosureResponse,
     Concern,
     EscalationSummary,
+    HumanDecision,
     RebuttalBase,
     RebuttalRequest,
     ReviewRequestBase,
@@ -27,6 +28,7 @@ class ReviewStatus(StrEnum):
     APPROVED = "approved"
     WITHDRAWN = "withdrawn"
     ESCALATED = "escalated"
+    RESOLVED = "resolved"
 
 
 _EXPECTED_EVENT_TYPES = {
@@ -39,7 +41,11 @@ _EXPECTED_EVENT_TYPES = {
 
 
 def expected_event_type(status: ReviewStatus) -> str | None:
-    """Return the protocol event expected for a non-terminal status."""
+    """Return the event the agents owe next, or ``None`` when they are done.
+
+    An escalated review can still receive the human's decision, but no agent
+    owes it, so it is not expected here.
+    """
 
     return _EXPECTED_EVENT_TYPES.get(status)
 
@@ -67,6 +73,7 @@ class ReviewState(BaseModel):
     suggestions: tuple[Concern, ...] = Field(default_factory=tuple)
     closure_response: ClosureResponse | None = None
     escalation_summary: EscalationSummary | None = None
+    human_decision: HumanDecision | None = None
 
     @field_validator("request", mode="before")
     @classmethod
@@ -90,7 +97,9 @@ class InvalidTransition(ValueError):
     """Raised when a message cannot follow the current review state."""
 
 
-ReviewEvent = ReviewResponse | RebuttalBase | ClosureResponse | EscalationSummary
+ReviewEvent = (
+    ReviewResponse | RebuttalBase | ClosureResponse | EscalationSummary | HumanDecision
+)
 
 
 def next_concern_number(state: ReviewState, prefix: str) -> int:
@@ -385,6 +394,21 @@ def finalize_escalation(
     )
 
 
+def apply_human_decision(
+    state: ReviewState,
+    decision: HumanDecision,
+) -> ReviewState:
+    """Store the human operator's decision on an escalated review."""
+
+    if state.status is not ReviewStatus.ESCALATED:
+        raise InvalidTransition(
+            f"cannot record a decision while status is {state.status.value}"
+        )
+    return state.model_copy(
+        update={"status": ReviewStatus.RESOLVED, "human_decision": decision}
+    )
+
+
 def apply_event(state: ReviewState, event: ReviewEvent) -> ReviewState:
     """Dispatch one validated protocol event to its domain transition."""
 
@@ -396,6 +420,8 @@ def apply_event(state: ReviewState, event: ReviewEvent) -> ReviewState:
         return apply_closure_response(state, event)
     if isinstance(event, EscalationSummary):
         return finalize_escalation(state, event)
+    if isinstance(event, HumanDecision):
+        return apply_human_decision(state, event)
     raise InvalidTransition(f"unsupported review event type: {type(event).__name__}")
 
 

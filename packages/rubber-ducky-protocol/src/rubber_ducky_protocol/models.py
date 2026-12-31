@@ -320,6 +320,19 @@ class EscalationSummary(ProtocolModel):
         return self
 
 
+class DecisionOutcome(StrEnum):
+    SIDED_WITH_REVIEWER = "sided_with_reviewer"
+    SIDED_WITH_WORKER = "sided_with_worker"
+    OTHER = "other"
+
+
+class HumanDecision(ProtocolModel):
+    """What the human operator decided about an escalated review."""
+
+    outcome: DecisionOutcome
+    decision: NonEmptyText
+
+
 class ReviewRequestBase(ProtocolModel):
     """Domain-agnostic fields that start review round one.
 
