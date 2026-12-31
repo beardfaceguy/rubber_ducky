@@ -71,9 +71,15 @@ class ReviewState(BaseModel):
     rebuttals: tuple[SerializeAsAny[RebuttalBase], ...] = Field(default_factory=tuple)
     open_blocking_concerns: tuple[Concern, ...] = Field(default_factory=tuple)
     suggestions: tuple[Concern, ...] = Field(default_factory=tuple)
-    closure_response: ClosureResponse | None = None
+    # Left out while empty: versions that don't know a field refuse a checkpoint
+    # that names it, and must be able to go on with reviews that don't use it.
+    closure_response: ClosureResponse | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     escalation_summary: EscalationSummary | None = None
-    human_decision: HumanDecision | None = None
+    human_decision: HumanDecision | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("request", mode="before")
     @classmethod

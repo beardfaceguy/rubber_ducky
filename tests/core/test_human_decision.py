@@ -194,3 +194,11 @@ def test_two_processes_can_upgrade_a_journal_at_once(tmp_path: Path) -> None:
         with ThreadPoolExecutor(8) as pool:
             stores = pool.map(lambda _: CodeReviewService(tmp_path).store, range(8))
             assert len(list(stores)) == 8
+
+
+def test_a_review_without_a_decision_does_not_name_one(tmp_path: Path) -> None:
+    """Versions before 0.8.0 refuse a checkpoint with fields they don't know."""
+
+    state = code_review(tmp_path).status("thread")
+
+    assert "human_decision" not in state.model_dump()
