@@ -74,3 +74,8 @@ def test_adr_respond_explains_missing_generate() -> None:
 
     assert "no ADR generate tool" in respond
     assert "Never write a reviewer response yourself" in respond
+
+
+@pytest.mark.parametrize("mode", ["code", "plan", "adr"])
+def test_workers_are_told_to_check_a_claim_before_accepting_it(mode: str) -> None:
+    assert "check the code that produces" in server_instructions([mode])

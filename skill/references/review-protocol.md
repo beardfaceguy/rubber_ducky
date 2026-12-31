@@ -220,6 +220,10 @@ does not resolve its concern; say what it breaks.>
 - Neither party may capitulate merely to end the exchange. Agreement must be
   stated with a reason ("Re B2: ACCEPT — the race you describe is real because
   ...", not "ACCEPT.").
+- Before you ACCEPT a concern about how something behaves, check the code that
+  produces that behavior yourself, and say in the reason what you checked. An
+  accurate quotation can still be beside the point: if the evidence given does
+  not show the claimed behavior, CLARIFY and say what is missing.
 - Cite evidence where possible: file paths, line numbers, doc links, test
   output, language/library semantics, prior decisions, dependencies.
 

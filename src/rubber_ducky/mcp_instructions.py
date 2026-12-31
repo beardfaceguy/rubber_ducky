@@ -80,6 +80,9 @@ rubber_ducky/ there.
 (suggestion) IDs, the worker allocates R IDs. Refer to them; never renumber.
 - ACCEPT does not resolve a concern. Only the reviewer resolves it, after \
 checking the revision.
+- Before you ACCEPT a claim about behavior, check the code that produces that \
+behavior yourself and say what you checked. If the reviewer's evidence does not \
+show the claim, CLARIFY.
 - Do not concede just to finish. When you disagree, DISPUTE with evidence."""
 
 
