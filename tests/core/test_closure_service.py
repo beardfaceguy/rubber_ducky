@@ -10,14 +10,14 @@ from langchain_core.runnables import RunnableLambda
 
 from rubber_ducky.adr.cli import main as adr_main
 from rubber_ducky.code.cli import main as code_main
-from rubber_ducky.code.models import Rebuttal, ReviewRequest
+from rubber_ducky.code.models import CodeReviewState, Rebuttal, ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
 from rubber_ducky.core.adapters import ReviewerAdapter
 from rubber_ducky.core.persistence import sqlite_review_checkpointer
 from rubber_ducky.core.reviewer_config import ReviewerModelConfig
 from rubber_ducky.mcp_server import server
 from rubber_ducky.plan.service import PlanReviewService
-from rubber_ducky_protocol.lifecycle import InvalidTransition, ReviewStatus
+from rubber_ducky_protocol.lifecycle import InvalidTransition, ReviewStatus, start_review
 from rubber_ducky_protocol.models import ClosureResponse, ReviewResponse
 from tests.adr.support import adr_markdown, evidence_json
 
@@ -308,3 +308,15 @@ def test_an_adr_check_is_recorded_from_a_separate_reviewer(tmp_path, capsys) -> 
         response=APPROVAL,
     )
     assert again["state"]["status"] == "approved"
+
+
+def test_a_checkpoint_only_names_a_closure_response_when_there_is_one() -> None:
+    """Versions before 0.7.0 refuse a checkpoint with fields they don't know."""
+
+    request = ReviewRequest(
+        task_id="CLOSE", title="Guard", proposed_solution="Add it.", relevant_diff="+x"
+    )
+    state = start_review(request, state_cls=CodeReviewState)
+
+    assert "closure_response" not in state.model_dump()
+    assert "closure_response" not in state.model_dump(mode="json")
