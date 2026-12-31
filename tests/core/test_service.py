@@ -1,12 +1,14 @@
 import json
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
 from langchain_core.runnables import RunnableLambda
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 from rubber_ducky.core.audit import AuditLog
 from rubber_ducky_protocol.lifecycle import InvalidTransition, ReviewStatus
-from rubber_ducky.code.models import ReviewRequest
+from rubber_ducky.code.models import Rebuttal, ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
 from rubber_ducky_protocol.models import ReviewResponse
 from rubber_ducky.core.persistence import PersistenceConflict, ReviewNotFound
@@ -492,3 +494,52 @@ def test_generated_review_never_persists_runtime_credential(tmp_path: Path) -> N
         encoding="utf-8"
     )
     assert credential not in log
+
+
+class Crash(BaseException):
+    """Stands for the end of the process: nothing may catch it."""
+
+
+@pytest.mark.parametrize("method", ["put", "put_writes"])
+@pytest.mark.parametrize("crash_at", range(1, 9))
+def test_a_crash_while_saving_a_checkpoint_can_be_continued(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, crash_at: int
+) -> None:
+    revise = ReviewResponse(
+        round=1,
+        position="DISAGREE",
+        verdict="REVISE",
+        blocking_concerns=[
+            {"id": "B1", "kind": "blocking", "text": "The guard is missing."}
+        ],
+    )
+    withdrawal = Rebuttal(
+        round=1,
+        position="AGREE",
+        blocking_responses=[
+            {"concern_id": "B1", "disposition": "ACCEPT", "reason": "It is."}
+        ],
+        revised_diff="+guard = 1",
+        requesting="WITHDRAWN",
+    )
+    original = getattr(SqliteSaver, method)
+    calls = 0
+
+    def crash(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == crash_at:
+            raise Crash
+        return original(self, *args, **kwargs)
+
+    CodeReviewService(tmp_path).start("review-1", "slug", make_request())
+    monkeypatch.setattr(SqliteSaver, method, crash)
+    with suppress(Crash):
+        CodeReviewService(tmp_path).submit("review-1", "event-1", revise)
+    monkeypatch.setattr(SqliteSaver, method, original)
+
+    recovered = CodeReviewService(tmp_path)
+    recovered.submit("review-1", "event-1", revise)
+
+    state = recovered.submit("review-1", "event-2", withdrawal)
+    assert state.status is ReviewStatus.WITHDRAWN

@@ -121,8 +121,9 @@ Treat global `.env` as credential input only: provider/model/XDG settings in it
 are ignored for configuration selection, and variable interpolation is off.
 
 When acting as the reviewer, never write files or invoke CLI/MCP write
-operations. Return only the protocol-formatted Review Response to the worker.
-The worker records it with `respond`.
+operations. Return only the protocol-formatted Review Response to the worker,
+or a Closure Response if the worker requested CLOSURE-CHECK. The worker records
+a Review Response with `respond` and a Closure Response with `respond-closure`.
 
 ## Fallback
 

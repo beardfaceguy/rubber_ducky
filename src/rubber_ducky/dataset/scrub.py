@@ -26,16 +26,27 @@ _NOT_A_SECRET = "".join(
         *("limit", "count", "length", "size", "ratio", "budget"),
     )
 )
-# clientSecret, DB_PASSWORD, x-api-key, API_KEY2, token
+# "max_tokens: 4096" is an amount.
+_NOT_AN_AMOUNT = (
+    r"(?!s[\w-]{0,60}[\"'\\\]]{0,3}[ \t]{0,5}[=:]?[ \t]{0,5}[\"'\\]{0,2}"
+    r"[\d_.]{1,20}(?:[\s\"'\\,;)}]|$))s?"
+)
+_KEY_KINDS = (
+    r"(?:api|private|access|provider|secret|encryption|signing|master|ssh|hmac|jwt"
+    r"|license|webhook|deploy|account|shared)"
+)
+# clientSecret, DB_PASSWORD, x-api-key, API_KEY2, token, _password
 _SECRET_NAME = (
-    r"(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,60}?(?:[_.-]|(?-i:(?<=[a-z0-9])(?=[A-Z]))))?"
-    r"(?:(?:api|private|access|provider|secret)[_-]?keys?|secret|password|passwd"
-    r"|passphrase|token|credential)\d{0,3}(?:[_-][A-Za-z0-9_-]{0,60})?" + _NOT_A_SECRET
+    r"_{0,3}(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,60}?(?:[_.-]|(?-i:(?<=[a-z0-9])(?=[A-Z]))))?"
+    rf"(?:{_KEY_KINDS}[_-]?keys?|secrets?|passwords?|passwd|passphrases?"
+    rf"|token{_NOT_AN_AMOUNT}|credentials?)\d{{0,3}}(?:[_-][A-Za-z0-9_-]{{0,60}})?"
+    + _NOT_A_SECRET
 )
 # Environment variables: DB_PASSWORD, PGPASSWORD, API_KEY2
 _ENV_NAME = (
-    r"[A-Z0-9_]{0,60}(?:SECRET|PASSWORD|PASSWD|PASSPHRASE|TOKEN"
-    r"|(?:API|PRIVATE|ACCESS|PROVIDER|SECRET)_?KEYS?)\d{0,3}(?:_[A-Z0-9_]{0,60})?"
+    r"[A-Z0-9_]{0,60}(?:SECRETS?|PASSWORDS?|PASSWD|PASSPHRASES?|CREDENTIALS?"
+    rf"|TOKEN{_NOT_AN_AMOUNT.replace('s', 'S', 1).replace(')s?', ')S?')}"
+    rf"|{_KEY_KINDS.upper()}_?KEYS?)\d{{0,3}}(?:_[A-Z0-9_]{{0,60}})?"
 ) + _NOT_A_SECRET.upper()
 # SSH_KEY and KEY, which are often not secret: PRIMARY_KEY, SORT_KEY
 _ANY_KEY = r"(?-i:(?:[A-Z0-9_]{0,60}_)?KEY\d{0,3})"
@@ -98,6 +109,38 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         ),
         "[secret]",
     ),
+    # --password hunter2222, --api-key=...
+    (
+        re.compile(
+            rf"(?i)((?<![\w-])--{_SECRET_NAME}(?:=|[ \t]{{1,5}})(\\?[\"']|))"
+            rf"(?!{_VARIABLE}{_VALUE_END}|[\d_.]{{1,80}}{_VALUE_END}"
+            r"|[a-z][a-z0-9+.-]{0,20}://)"
+            r"(?=[^\s\"'`\\]{0,200}\d)[^\s\"'`\\$<\[{(-][^\s\"'`\\]{5,500}+"
+        ),
+        r"\1[secret]",
+    ),
+    # curl -u user:password
+    (
+        re.compile(
+            r"(\bcurl\b[^\n]{0,200}?\s(?:-u|--user)[ =]{0,3}[\"']?[^\s:\"'$]{1,60}:)"
+            r"[^\s\"'`\\$\[][^\s\"'`\\]{3,200}+"
+        ),
+        r"\1[secret]",
+    ),
+    # A YAML line, or an item of a list: the value can hold any punctuation, but
+    # must not look like a number, a name, a place, a variable or a call.
+    (
+        re.compile(
+            r"(?m)((?:^|\\n)[+\- ]?[ \t]{0,80}(?:-[ \t]{1,5})?"
+            rf"(?:(?i:{_SECRET_NAME})|{_ENV_NAME})(?::[ \t]{{1,5}}|=))"
+            rf"(?![$\[{{(<|>&]|[\d_.]{{1,80}}{_VALUE_END}|{_VARIABLE}{_VALUE_END}"
+            r"|(?i:[a-z][a-z0-9+.-]{0,20}://)|~|\.{1,2}/"
+            r"|[\w.?!]{0,80}[(\[]|[\w.?!]{1,80}(?:[,;]|\\n|\s|$))"
+            r"(?=[^\s\"'`\\]{0,200}[\d$@%^*])"
+            r"[^\s\"'`\\]{8,500}+(?=[ \t]{0,5}(?:$|\r|\\n|\\r)|[ \t]{1,5}#)"
+        ),
+        r"\1[secret]",
+    ),
     # A line of an .env file. Its value can hold any character.
     (
         re.compile(
@@ -114,13 +157,18 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Replacement], ...] = (
         re.compile(
             rf"(?i)((?:{_START}{_SECRET_NAME}(?:\\?[\"'])?\]?"
             r"(?:\s{0,5}:\s{0,5}[a-z_][\w.|\[\] ]{0,40}(?==))?"
-            r"\s{0,20}(?:=>|:=|=|:)\s{0,20}"
-            rf"|(?:setenv|putenv|setdefault|setitem|header)\(\s{{0,20}}\\?[\"']"
+            r"\s{0,20}(?:=>|:=|=|:|\|\||\?\?)\s{0,20}"
+            rf"|(?:setenv|putenv|setdefault|setitem|header|getenv|get)\(\s{{0,20}}\\?[\"']"
             rf"{_SECRET_NAME}\\?[\"']\s{{0,5}},\s{{0,20}})[bfru]{{0,2}})"
-            r"(\"\"\"|\'\'\'|\\?[\"'])"
+            r"(\"\"\"|\'\'\'|\\?[\"']|`)"
             # Not a placeholder, "{variable}", "VARIABLE_NAME" or "' + value + '".
-            rf"(?!\[|\$?\{{[^{{}}\n]{{0,80}}\}}\2|{_VARIABLE}\2|[\"']\s{{0,5}}\+)"
-            r"(?:(?!\2)[^\n]){6,4000}+\2"
+            rf"(?!\[|(?:\$?\{{[^{{}}\n]{{0,80}}\}}[:/_. -]?){{1,5}}\2"
+            rf"|{_VARIABLE}\2|[\"']\s{{0,5}}\+"
+            # Nor a way to send cookies with a request, or a file.
+            r"|(?:include|same-origin)\2|~/"
+            # In `...` it needs a digit, and no part that is filled in.
+            r"|(?<=`)(?:[^`\d\n]{0,4000}`|[^`\n]{0,300}\$\{))"
+            r"(?:(?!\2)(?:\\[^\n]|[^\\\n])){6,4000}+\2"
         ),
         r"\1\2[secret]\2",
     ),
@@ -185,7 +233,7 @@ _PEM_END = re.compile(rf"-----END {_PEM_NAME}")
 _LINE_BREAK = re.compile(r"\r?\n|(?:\\{1,4}r)?\\{1,4}n")
 _KEY_HEADER = re.compile(r"(?:Proc-Type|DEK-Info|Version|Comment|Hash):")
 _KEY_LINE = re.compile(r"[A-Za-z0-9+/=]+")
-_AROUND_A_LINE = " \t\"',+->#*|"
+_AROUND_A_LINE = " \t\"',+->#*|/\\"
 _LONG_KEY_LINE = 40
 
 
@@ -214,6 +262,7 @@ def _private_key_end(text: str, start: int, limit: int) -> int | None:
     """
 
     end = None
+    after_short_line = False
     position = start
     while True:
         line_break = _LINE_BREAK.search(text, position, limit)
@@ -226,17 +275,15 @@ def _private_key_end(text: str, start: int, limit: int) -> int | None:
             # A check for both lines, with nothing between them, holds no key.
             found = end is not None or bool(words) or position != start
             return last.end() if is_key and found else end
+        if after_short_line and words:
+            return end
         if is_key and any(len(word) >= _LONG_KEY_LINE for word in words):
             end = position + len(content.rstrip(" \t\"',"))
         elif words and not _KEY_HEADER.match(content.strip(_AROUND_A_LINE)):
-            # A short line can only be the last one, right before the END line.
-            following = None if line_break is None else line_break.end()
-            if not is_key or following is None:
+            # A short line can only be the last one before the END line.
+            if not is_key:
                 return end
-            next_break = _LINE_BREAK.search(text, following, limit)
-            next_stop = limit if next_break is None else next_break.start()
-            last = _PEM_END.search(text, following, next_stop)
-            return end if last is None else last.end()
+            after_short_line = True
         if line_break is None:
             return end
         position = line_break.end()

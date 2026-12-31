@@ -2,6 +2,7 @@ import asyncio
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -243,3 +244,23 @@ def test_a_busy_corpus_does_not_hold_up_a_review(
 
     assert "in use" in caplog.text
     assert not corpus.exists()
+
+
+def test_a_decision_made_while_waiting_for_the_corpus_is_kept(
+    tmp_path: Path, corpus: Path, monkeypatch
+) -> None:
+    service = escalated(tmp_path)
+
+    @contextmanager
+    def locked_after_a_decision(path: Path):
+        with locked(path):
+            service.submit("thread", "decision", DECISION)
+            yield
+
+    monkeypatch.setattr(
+        "rubber_ducky.dataset.capture.corpus.locked", locked_after_a_decision
+    )
+    capture(service)
+
+    (entry,) = entries(corpus)
+    assert entry["labels"]["final_status"] == "resolved"

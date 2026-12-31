@@ -295,3 +295,113 @@ def test_no_mixture_of_pieces_is_slow() -> None:
         started = time.process_time()
         scrub(text)
         assert time.process_time() - started < 0.5, text[:80]
+
+
+KEY = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY"
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        (f'export ENCRYPTION_KEY="{KEY}"', KEY),
+        (f'SIGNING_KEY = "{KEY}"', KEY),
+        (f"SSH_KEY='{KEY}'", KEY),
+        (f'"ENCRYPTION_KEY": "{KEY}"', KEY),
+        (f'signing_key = "{KEY}"', KEY),
+        (f'"signingKey": "{KEY}"', KEY),
+        ('_password = "hunter2222"', "hunter2222"),
+        ('+_API_TOKEN = "abcd1234efgh"', "abcd1234efgh"),
+        ('    __token = "abcd1234efgh"', "abcd1234efgh"),
+        ('private _apiKey: string = "abcd1234efgh"', "abcd1234efgh"),
+        (
+            "//registry.npmjs.org/:_authToken=1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f",
+            "1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f",
+        ),
+        ("password: MyP@$$w0rd!", "MyP@$$w0rd!"),
+        ("+  POSTGRES_PASSWORD: pa$$w0rd123", "pa$$w0rd123"),
+        ("+  POSTGRES_PASSWORD: corr$ect@horse", "corr$ect@horse"),
+        ("+      - POSTGRES_PASSWORD=pa$$w0rd123", "pa$$w0rd123"),
+        ("password: P@ssw0rd#1xx", "P@ssw0rd#1xx"),
+        ("  password: Tr0ub4dor&3  # old", "Tr0ub4dor&3"),
+        (r"a:\n  password: Tr0ub4dor&3\nb: 1", "Tr0ub4dor&3"),
+        (r'"password": "longpass\"word123"', r"longpass\"word123"),
+        (r'password = "abc\"defghij1"', r"abc\"defghij1"),
+        (r"password = 'it\'s-hunter2222'", r"it\'s-hunter2222"),
+        ('os.getenv("DB_PASSWORD", "hunter2222")', "hunter2222"),
+        ('os.environ.get("API_KEY", "hunter2222")', "hunter2222"),
+        ('process.env.API_KEY || "hunter2222"', "hunter2222"),
+        ("process.env.API_KEY ?? 'hunter2222'", "hunter2222"),
+        ("mysql --password hunter2222 db", "hunter2222"),
+        (f"tool --api-key {KEY}", KEY),
+        (f'tool --api-key "{KEY}"', KEY),
+        ("curl -s -u admin:hunter2222 https://x.example", "hunter2222"),
+        ("curl --user 'admin:hunter2222' https://x.example", "hunter2222"),
+        ('credentials = "hunter2222"', "hunter2222"),
+        ("TOKENS=abcd1234efgh", "abcd1234efgh"),
+        ("PASSWORDS=abcd1234efgh", "abcd1234efgh"),
+        ("const token = `abcd1234efgh`", "abcd1234efgh"),
+    ],
+)
+def test_more_forms_of_named_secrets_go(text: str, secret: str) -> None:
+    expected = text.replace(secret, "[secret]")
+
+    assert scrub(text) == (expected, 1)
+    assert scrub(expected) == (expected, 0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'SORT_KEY = "created_at"',
+        '"primaryKey": "customer_id1"',
+        'ssh_key = "~/.ssh/id_ed25519"',
+        "MAX_TOKENS=128000",
+        "  MAX_TOKENS: 128000",
+        "TOKENS_PER_MINUTE=100000",
+        '"max_tokens": "128000"',
+        'fetch(url, {credentials: "same-origin"})',
+        "    password: getPassword(user1)",
+        "    password: users[1].password",
+        "    password: ${{ secrets.DB_PASSWORD1 }}",
+        "      - DB_PASSWORD=$DB_PASSWORD1",
+        "      - DB_PASSWORD=${DB_PASSWORD1}",
+        "    password: this.config1.password,",
+        "docker run -u 1000:1000 image",
+        "curl -u $USER:$PASSWORD1 https://x.example",
+        "curl -u admin:$PASSWORD1 https://x.example",
+        "tool --max-tokens 128000",
+        "tool --password-file /run/secrets/db1",
+        "tool --password $PASSWORD1",
+        "tool --token <your-token-1>",
+        "const token = `${prefix1}-${suffix}`",
+        "The `token`: `read_token`",
+        'credentials = f"{client_id1}:{client_secret1}"',
+        'os.environ.get("API_KEY", "")',
+    ],
+)
+def test_text_like_the_new_forms_stays_as_it_is(text: str) -> None:
+    assert scrub(text) == (text, 0)
+
+
+@pytest.mark.parametrize("last", ["aB3=", "aB3d" * 9, "aB3d" * 12])
+@pytest.mark.parametrize(
+    "line",
+    [
+        '"{}\\n"',
+        '    "{}\\n"',
+        "'{}\\n' +",
+        '+  "{}\\n",',
+        '"{}\\n" \\',
+        "// {}",
+        "{}\n",
+    ],
+)
+def test_a_private_key_in_quoted_lines_goes_whole(line: str, last: str) -> None:
+    lines = [BEGIN, *BODY.splitlines(), last, END]
+    text = "\n".join(["before()", *(line.format(part) for part in lines), "after()"])
+
+    scrubbed, count = scrub(text)
+
+    assert count == 1
+    assert "aB3" not in scrubbed and "PRIVATE KEY-----" not in scrubbed
+    assert scrubbed.startswith("before()\n") and scrubbed.endswith("\nafter()")

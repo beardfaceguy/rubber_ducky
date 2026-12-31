@@ -79,3 +79,11 @@ def test_adr_respond_explains_missing_generate() -> None:
 @pytest.mark.parametrize("mode", ["code", "plan", "adr"])
 def test_workers_are_told_to_check_a_claim_before_accepting_it(mode: str) -> None:
     assert "check the code that produces" in server_instructions([mode])
+
+
+@pytest.mark.parametrize("mode", ["code", "plan", "adr"])
+def test_instructions_cover_an_escalation_in_round_three(mode: str) -> None:
+    instructions = server_instructions([mode])
+
+    assert "ESCALATE: in rounds 1-2 go to step 5; in round 3 see step 4" in instructions
+    assert "call *_resume without it" in instructions

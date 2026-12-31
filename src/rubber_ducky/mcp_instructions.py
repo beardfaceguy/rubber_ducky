@@ -59,12 +59,13 @@ block it.
 (it is valid; apply the fix and include the revised artifact), DISPUTE \
 (counter-argument with evidence) or CLARIFY (explain the misreading). In \
 rounds 1-2 request RE-REVIEW, which returns to step 2 for the next round.
-   - ESCALATE: go to step 5.
+   - ESCALATE: in rounds 1-2 go to step 5; in round 3 see step 4.
 4. There are at most three rounds (three reviewer responses). If round 3 is \
 not APPROVE, call *_rebut once more. If you fixed a concern, ACCEPT it, include \
 the revised artifact and request CLOSURE-CHECK: the reviewer checks once whether \
 the concerns still open are resolved, raises no new ones, and answers APPROVE or \
-ESCALATE. If you fixed none, request FINAL-POSITION to record your final view. \
+ESCALATE. If you can't get that check, call *_resume without it. If you \
+fixed none, request FINAL-POSITION to record your final view. \
 Requesting WITHDRAWN abandons the review in any round.
 5. Escalation: call *_resume with an escalation summary (unresolved concerns, \
 both final positions, the decision needed). Then stop work on the task and \

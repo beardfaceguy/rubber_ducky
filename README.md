@@ -590,11 +590,23 @@ entry can't be written, the review still succeeds and a warning goes to stderr. 
 reviews and the test reviews of `rubber-ducky-measure` are not collected.
 
 **Privacy.** The file stays on your computer, readable only by your account. With
-`scrub` on, common forms of keys, passwords, email addresses and home folder names are
-replaced before an entry is written. This can't find everything. Names of people,
-projects and accounts stay. So does a secret that nothing marks as one, for example in a
-sentence, or an unquoted `password: letters` without a digit. Sometimes harmless text is
-replaced too.
+`scrub` on, these are replaced before an entry is written:
+
+- private keys, and keys that start the way a known provider's keys do;
+- passwords in URLs, connection strings and `curl -u`, and login headers and cookies;
+- values given to a name like `password`, `token`, `secret` or `api_key`: in code, JSON,
+  YAML, `.env` files and command-line flags;
+- email addresses, and the account name in a home folder.
+
+This can't find everything. It leaves these in:
+
+- names of people, projects and accounts;
+- secrets that nothing marks as one, for example in a sentence;
+- short values: under 6 characters, or under 8 without quotes in YAML and code;
+- values without quotes that look like a word, a number or the name of a variable, such
+  as `password: letters`, `password: 12345678` or `password: my_pass_123`.
+
+Sometimes harmless text is replaced too.
 `payload: hash` leaves out the code itself, but not what the messages say about it.
 Read the entries before you share them.
 

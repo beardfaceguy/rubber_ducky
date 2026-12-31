@@ -57,7 +57,8 @@ If your role is ambiguous, ask the operator to clarify before proceeding.
    rebuttal:
    - If it fixed at least one open concern, it requests CLOSURE-CHECK. The
      reviewer then sends one **Closure Response**, which approves the review or
-     leaves the unresolved concerns for escalation.
+     leaves the unresolved concerns for escalation. If no Closure Response can
+     be obtained, the worker escalates without it.
    - Otherwise it requests FINAL-POSITION to record its final position.
 
    Unless the Closure Response is APPROVE, the worker then records the deadlock

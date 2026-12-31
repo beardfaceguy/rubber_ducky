@@ -379,8 +379,13 @@ class ReviewService:
             for event in events[applied_events:]:
                 if isinstance(event, HumanDecision):
                     record_human_decision(graph, config, event)
-                else:
-                    graph.invoke(Command(resume=event), config)
+                    continue
+                snapshot = graph.get_state(config)
+                if not (snapshot.next and snapshot.interrupts):
+                    # The process ended after it saved the last event, but before
+                    # the graph waited for the next, and would now ignore it.
+                    graph.invoke(None, config)
+                graph.invoke(Command(resume=event), config)
 
             final_review = graph.get_state(config).values["review"]
             if final_review != canonical:
