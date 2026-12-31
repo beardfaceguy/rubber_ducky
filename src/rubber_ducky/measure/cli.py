@@ -3,6 +3,7 @@
 import sys
 from argparse import Namespace
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,9 @@ from rubber_ducky.core.version import add_version_option
 from rubber_ducky.measure.cases import check_cases, load_cases, unchecked_cases
 from rubber_ducky.measure.report import build_report
 from rubber_ducky.measure.run import estimate, open_run, run_cases
-from rubber_ducky.measure.text import report_text
+from rubber_ducky.measure.scores import compare, score
+from rubber_ducky.measure.store import Judgement, ResultsStore
+from rubber_ducky.measure.text import report_text, results_text
 
 
 def _build_parser() -> JsonArgumentParser:
@@ -53,6 +56,31 @@ def _build_parser() -> JsonArgumentParser:
         "--yes", action="store_true", help="make the calls, which cost money"
     )
     run_command.set_defaults(run=_run)
+
+    judgements = commands.add_parser(
+        "judgements", help="list what the matcher made of each concern"
+    )
+    judgements.add_argument("--results", type=Path, required=True)
+    judgements.add_argument(
+        "--unchecked", action="store_true", help="only those a person should look at"
+    )
+    judgements.set_defaults(run=_judgements)
+
+    rule = commands.add_parser("rule", help="overrule the matcher on one concern")
+    rule.add_argument("--results", type=Path, required=True)
+    rule.add_argument("judgement_id", type=int)
+    ruling = rule.add_mutually_exclusive_group(required=True)
+    ruling.add_argument("--bug", metavar="BUG_ID", help="it describes this known bug")
+    ruling.add_argument(
+        "--real", action="store_true", help="it is right, but about another bug"
+    )
+    ruling.add_argument("--false-alarm", action="store_true", help="it is wrong")
+    rule.set_defaults(run=_rule)
+
+    results = commands.add_parser("results", help="the numbers of one or more runs")
+    results.add_argument("--results", type=Path, action="append", required=True)
+    _add_format_option(results)
+    results.set_defaults(run=_results)
     return parser
 
 
@@ -121,6 +149,47 @@ def _model(arguments: Namespace, prefix: str) -> ReviewerModelConfig:
         api_key_env=values[f"{prefix}api_key_env"],
         options=parse_options(values[f"{prefix}option"]),
     )
+
+
+def _judgements(arguments: Namespace) -> None:
+    store = ResultsStore.open(arguments.results)
+    listed = store.judgements()
+    if arguments.unchecked:
+        listed = [
+            item
+            for item in listed
+            if item.ruling is None
+            and (item.kind == "blocking" or item.outcome == "unjudged")
+        ]
+        listed.sort(key=lambda item: item.outcome != "unjudged")
+    emit({"ok": True, "judgements": [_describe(store, item) for item in listed]})
+
+
+def _rule(arguments: Namespace) -> None:
+    store = ResultsStore.open(arguments.results)
+    if arguments.bug is not None:
+        ruling = "bug"
+    else:
+        ruling = "real" if arguments.real else "false_alarm"
+    judgement = store.rule(arguments.judgement_id, ruling, arguments.bug)
+    emit({"ok": True, "judgement": _describe(store, judgement)})
+
+
+def _describe(store: ResultsStore, judgement: Judgement) -> dict[str, Any]:
+    (case,) = [
+        case for case in store.settings.cases if case.id == judgement.case_id
+    ]
+    description = asdict(judgement)
+    del description["usage"]
+    return {**description, "group": case.group, "known_bugs": case.bugs}
+
+
+def _results(arguments: Namespace) -> None:
+    scores = [score(ResultsStore.open(folder)) for folder in arguments.results]
+    result = {"runs": scores}
+    if len(scores) > 1:
+        result |= compare(scores)
+    _print(arguments, result, results_text)
 
 
 def _print(
