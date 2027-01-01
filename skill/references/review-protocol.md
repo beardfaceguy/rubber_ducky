@@ -55,7 +55,7 @@ If your role is ambiguous, ask the operator to clarify before proceeding.
 5. The exchange continues until consensus or the end of round 3.
 6. If the round-3 response is not APPROVE, the worker may append a round-3
    rebuttal:
-   - If it fixed at least one open concern, it requests CLOSURE-CHECK. The
+   - If it fixed at least one open concern, it can request CLOSURE-CHECK. The
      reviewer then sends one **Closure Response**, which approves the review or
      leaves the unresolved concerns for escalation. If no Closure Response can
      be obtained, the worker escalates without it.

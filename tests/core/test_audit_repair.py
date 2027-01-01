@@ -277,3 +277,15 @@ def test_an_event_called_request_is_added_after_a_crash(tmp_path: Path) -> None:
     service.status("t")
 
     assert log_of(tmp_path).count("## Review Response") == 1
+
+
+def test_a_message_that_was_cut_short_does_not_stop_the_review(tmp_path: Path) -> None:
+    service = journaled_only(tmp_path)
+    with (tmp_path / "rubber_ducky" / "AR-7-slug.md").open("ab") as log:
+        log.write("## Review Response — Round 1\n**Pos".encode()[:20])
+
+    service.submit("t", "e2", REBUTTAL)
+
+    text = (tmp_path / "rubber_ducky" / "AR-7-slug.md").read_text(errors="replace")
+    assert "\n## Review Response — Round 1\n" in text
+    assert "\n## Rebuttal — Round 1\n" in text

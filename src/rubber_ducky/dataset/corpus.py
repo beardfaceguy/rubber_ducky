@@ -10,6 +10,8 @@ from typing import Any
 
 from rubber_ducky.core import file_lock
 
+_ENTRY_KEYS = {"schema_version", "id", "domain", "conversation", "labels", "provenance"}
+
 
 @contextmanager
 def locked(path: Path) -> Iterator[None]:
@@ -68,7 +70,7 @@ def _check_is_corpus(path: Path) -> None:
     entry = _entry(first)
     # A crash may have cut the line short.
     cut_short = entry is None and first.startswith(b'{"')
-    if not cut_short and not (entry and "id" in entry and "labels" in entry):
+    if not cut_short and not (entry and _ENTRY_KEYS <= entry.keys()):
         raise ValueError(f"{path} is not a dataset of reviews")
 
 

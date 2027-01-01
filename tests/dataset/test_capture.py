@@ -296,8 +296,12 @@ def test_looking_at_a_finished_review_does_not_collect_it(tmp_path, corpus) -> N
     assert entries(corpus) == []
 
 
+OTHER_DATA = '{"schema_version": 1, "id": "sample-1", "labels": ["positive"]}\n'
+
+
 @pytest.mark.parametrize(
-    "content", ["my notes\n", '{\n  "reviewer": {}\n}\n', '{"reviewer": {}}', "\n\nx"]
+    "content",
+    ["my notes\n", '{\n  "reviewer": {}\n}\n', '{"reviewer": {}}', "\n\nx", OTHER_DATA],
 )
 def test_a_file_that_is_no_dataset_stays_as_it_is(
     tmp_path: Path, corpus: Path, caplog, content: str

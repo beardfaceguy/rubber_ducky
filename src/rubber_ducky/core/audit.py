@@ -366,7 +366,8 @@ class AuditLog:
         incomplete = FileNotFoundError(f"review audit {key!r} is incomplete")
         if not log_path.is_file() or log_path.is_symlink():
             raise incomplete
-        log_text = log_path.read_text(encoding="utf-8")
+        # A crash may have cut a message short within a character.
+        log_text = log_path.read_text(encoding="utf-8", errors="replace")
         header = _log_header(thread_id)
         if _is_unfinished(log_text.encode("utf-8"), header.encode("utf-8")):
             raise incomplete

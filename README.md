@@ -591,7 +591,7 @@ is off until you turn it on in `~/.config/rubber_ducky/config.json`, next to `re
 | Setting | Values | Default |
 | --- | --- | --- |
 | `capture` | `off`; `issues_only`: reviews that raised a concern or suggestion; `all` | `off` |
-| `corpus_path` | an absolute path, or one that starts with `~` | `~/.local/share/rubber_ducky/dataset/corpus.jsonl` |
+| `corpus_path` | an absolute path, or one that starts with `~` | `~/.local/share/rubber_ducky/dataset/corpus.jsonl`, or below `XDG_DATA_HOME` if that is set |
 | `scrub` | `true`, `false` | `true` |
 | `payload` | `full`; `hash`: a digest in place of each diff and plan | `full` |
 

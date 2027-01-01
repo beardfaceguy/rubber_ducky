@@ -45,6 +45,7 @@ _CLOSURE_STEP = {
     True: "*_generate, or *_respond_closure to record one a separate reviewer wrote",
     False: "record it with *_respond_closure",
 }
+_NO_ADR_GENERATE = "; adr has only *_respond_closure"
 
 _RESOLVE_STEP = """\
    - code/plan: once the operator has told you their decision, record it with \
@@ -104,9 +105,12 @@ def server_instructions(modes: Sequence[str]) -> str:
         parts.append(_GENERATE_STEP)
     if "adr" in modes:
         parts.append(_ADR_STEP)
+    closure_step = _CLOSURE_STEP[can_generate]
+    if can_generate and "adr" in modes:
+        closure_step += _NO_ADR_GENERATE
     parts.append(
         _LOOP_TAIL.format(
-            closure_step=_CLOSURE_STEP[can_generate],
+            closure_step=closure_step,
             resolve_step=_RESOLVE_STEP if can_generate else "",
         )
     )

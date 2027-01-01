@@ -180,7 +180,8 @@ def register_tools(target: MCPServer) -> None:
     target.tool(
         name="rubber_ducky_adr_rebut",
         description=(
-            "Author: answer a REVISE response with ACCEPT, DISPUTE or CLARIFY for "
+            "Author: when expected_event is rebuttal, answer the response with "
+            "ACCEPT, DISPUTE or CLARIFY for "
             "every blocking concern by ID. An ACCEPT carries the full revised "
             "Proposed ADR and a new evidence file; a dispute or clarification "
             "leaves both unchanged. Request RE-REVIEW (rounds 1-2), CLOSURE-CHECK "

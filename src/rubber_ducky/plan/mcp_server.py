@@ -283,7 +283,8 @@ def register_tools(target: MCPServer) -> None:
     target.tool(
         name="rubber_ducky_plan_rebut",
         description=(
-            "Worker: answer a REVISE response. Give ACCEPT, DISPUTE or CLARIFY with "
+            "Worker: when expected_event is rebuttal, answer the response. Give "
+            "ACCEPT, DISPUTE or CLARIFY with "
             "a reason for every blocking concern by ID, include revised_plan as the "
             "full revised plan (null when nothing changed), and request RE-REVIEW "
             "(rounds 1-2), CLOSURE-CHECK (round 3, when you fixed a concern), "
