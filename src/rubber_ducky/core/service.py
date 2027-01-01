@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import time
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from functools import cached_property
@@ -10,13 +11,21 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, ClassVar
 
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import BaseModel
 
 from rubber_ducky.core.adapters import RejectedGeneration, ReviewerAdapter
-from rubber_ducky.core.audit import ArtifactConflict, AuditIdentityConflict, AuditLog
+from rubber_ducky.core.audit import (
+    ArtifactConflict,
+    AuditIdentityConflict,
+    AuditLog,
+    check_identifiers,
+    loggable_event_id,
+)
 from rubber_ducky_protocol.lifecycle import ReviewEvent, ReviewState, replay_review
-from rubber_ducky_protocol.models import RebuttalBase, ReviewRequestBase
+from rubber_ducky_protocol.models import HumanDecision, RebuttalBase, ReviewRequestBase
 from rubber_ducky.core.persistence import (
     PersistenceConflict,
     SqliteReviewStore,
@@ -25,7 +34,10 @@ from rubber_ducky.core.persistence import (
 )
 from rubber_ducky.core.reviewer_config import ReviewerModelConfig, ReviewerModelFactory
 from rubber_ducky.core.usage import ReviewUsage, UsageRecorder
-from rubber_ducky.core.workflow import build_review_graph
+from rubber_ducky.core.workflow import build_review_graph, record_human_decision
+
+
+_GRAPH_ATTEMPTS = 5
 
 
 @dataclass(frozen=True)
@@ -67,6 +79,7 @@ class ReviewService:
     ) -> ReviewState:
         """Start or recover a review and its human-readable audit."""
 
+        check_identifiers(thread_id)
         try:
             audit: AuditLog | None = AuditLog.open(
                 self.workspace_root,
@@ -85,41 +98,132 @@ class ReviewService:
             audit_slug=slug,
         )
         if audit is None:
-            try:
-                audit = AuditLog.create(
-                    self.workspace_root,
-                    request.task_id,
-                    slug,
-                    thread_id=thread_id,
-                )
-            except FileExistsError:
-                try:
-                    audit = AuditLog.open(
-                        self.workspace_root,
-                        request.task_id,
-                        slug,
-                        thread_id=thread_id,
-                    )
-                except AuditIdentityConflict as error:
-                    raise PersistenceConflict(str(error)) from error
-        if not self.store.is_event_audited(thread_id, "request"):
-            try:
-                audit.append(request, event_id="request")
-            except ArtifactConflict as error:
-                raise PersistenceConflict(str(error)) from error
-            self.store.mark_event_audited(thread_id, "request")
+            self._open_or_create_audit(request.task_id, slug, thread_id)
+        self._write_missing_audit(thread_id)
         return self.status(thread_id)
 
     def status(self, thread_id: str) -> ReviewState:
-        """Return canonical state, writing repairs to a lagging checkpoint."""
+        """Return canonical state, and repair a lagging checkpoint or audit log."""
 
+        state = self._update_graph(thread_id)
+        try:
+            self._write_missing_audit(thread_id)
+        except (OSError, ValueError, sqlite3.Error):
+            # The review can be read and continued without its log.
+            pass
+        return state
+
+    def _write_missing_audit(self, thread_id: str) -> None:
+        """Add every journaled message to the log that it doesn't have yet.
+
+        A process can end between the journal and the log.
+        """
+
+        def missing() -> list[tuple[str, str, ReviewRequestBase | ReviewEvent, dict]]:
+            history = self.store.load_history(thread_id)
+            done = self.store.audited_event_ids(thread_id)
+            messages = [("request", "request", history.request, {})]
+            for stored in history.events:
+                # "request" marks the request itself. This marker can't be the ID
+                # of another event, because of the space.
+                marker = stored.event_id
+                if marker == "request":
+                    marker = "request event"
+                messages.append(
+                    (marker, stored.event_id, stored.event, dict(stored.metadata))
+                )
+            return [message for message in messages if message[0] not in done]
+
+        if not missing():
+            return
         history = self.store.load_history(thread_id)
-        canonical = replay_review(
-            history.request,
-            tuple(stored.event for stored in history.events),
-            state_cls=self.state_model,
+        try:
+            audit = self._open_audit(thread_id, history)
+        except FileNotFoundError:
+            if self.store.is_event_audited(thread_id, "request"):
+                raise  # It was removed, and a new one would lack earlier messages.
+            assert history.audit_slug is not None
+            audit = self._open_or_create_audit(
+                history.request.task_id, history.audit_slug, thread_id
+            )
+        with audit.locked():
+            for marker, event_id, message, metadata in missing():
+                try:
+                    self._append_audit(
+                        audit, loggable_event_id(event_id), message, metadata
+                    )
+                except ArtifactConflict as error:
+                    raise PersistenceConflict(str(error)) from error
+                self.store.mark_event_audited(thread_id, marker)
+
+    def _open_or_create_audit(
+        self,
+        task_id: str,
+        slug: str,
+        thread_id: str,
+    ) -> AuditLog:
+        last_incomplete: FileNotFoundError | None = None
+        for attempt in range(50):
+            try:
+                return AuditLog.open(
+                    self.workspace_root,
+                    task_id,
+                    slug,
+                    thread_id=thread_id,
+                )
+            except FileNotFoundError as error:
+                last_incomplete = error
+                try:
+                    return AuditLog.create(
+                        self.workspace_root,
+                        task_id,
+                        slug,
+                        thread_id=thread_id,
+                    )
+                except FileExistsError:
+                    if attempt == 49:
+                        break
+                    time.sleep(0.001)
+            except AuditIdentityConflict as error:
+                raise PersistenceConflict(str(error)) from error
+        assert last_incomplete is not None
+        raise last_incomplete
+
+    def _append_audit(
+        self,
+        audit: AuditLog,
+        event_id: str,
+        message: ReviewRequestBase | ReviewEvent,
+        metadata: Mapping[str, str],
+    ) -> None:
+        audit.append(
+            message,
+            event_id=event_id,
+            audit_metadata={
+                f"reviewer.{key}": value for key, value in metadata.items()
+            },
         )
-        self._reconcile_graph(thread_id, history, canonical)
+
+    def _update_graph(self, thread_id: str) -> ReviewState:
+        """Bring the checkpoint up to the journal, and return the journal's state."""
+
+        for attempt in range(1, _GRAPH_ATTEMPTS + 1):
+            history = self.store.load_history(thread_id)
+            canonical = replay_review(
+                history.request,
+                tuple(stored.event for stored in history.events),
+                state_cls=self.state_model,
+            )
+            try:
+                self._reconcile_graph(thread_id, history, canonical)
+                break
+            except PersistenceConflict:
+                # Another process may have changed the journal or the checkpoint
+                # meanwhile. Or one ended before the graph waited for the next
+                # event: then it only starts to wait now, and needs a second try.
+                if attempt == _GRAPH_ATTEMPTS:
+                    raise
+                time.sleep(0.02 * attempt)
         return canonical
 
     def submit(
@@ -137,34 +241,15 @@ class ReviewService:
         produce a visible duplicate entry on retry rather than lose evidence.
         """
 
+        check_identifiers(thread_id, event_id)
         result = self.store.append_event_once(
             thread_id,
             event_id,
             event,
             metadata=metadata,
         )
-        history = self.store.load_history(thread_id)
-        audit = self._open_audit(thread_id, history)
-        if result.appended or not self.store.is_event_audited(thread_id, event_id):
-            # The journal may hold another caller's token counts for this event.
-            recorded_metadata = next(
-                stored.metadata
-                for stored in history.events
-                if stored.event_id == event_id
-            )
-            try:
-                audit.append(
-                    event,
-                    event_id=event_id,
-                    audit_metadata={
-                        f"reviewer.{key}": value
-                        for key, value in recorded_metadata.items()
-                    },
-                )
-            except ArtifactConflict as error:
-                raise PersistenceConflict(str(error)) from error
-            self.store.mark_event_audited(thread_id, event_id)
-        self._reconcile_graph(thread_id, history, result.state)
+        self._write_missing_audit(thread_id)
+        self._update_graph(thread_id)
         return result.state
 
     def generate_review(
@@ -177,7 +262,10 @@ class ReviewService:
         environment: Mapping[str, str] | None = None,
         usage_recorder: UsageRecorder | None = None,
     ) -> ReviewState:
-        """Generate, validate, persist, and audit one reviewer response.
+        """Generate, validate, persist, and audit the reviewer's next message.
+
+        That is a numbered response or, when the worker asked for one, the
+        closure response.
 
         Retrying a persisted event skips model invocation. Concurrent first
         attempts can both invoke the provider; event idempotency still permits
@@ -187,6 +275,7 @@ class ReviewService:
         persisted event reports the usage stored with it.
         """
 
+        check_identifiers(thread_id, event_id)
         recorder = usage_recorder or UsageRecorder()
 
         config_metadata = config.audit_metadata()
@@ -222,7 +311,7 @@ class ReviewService:
                     thread_id,
                     history,
                     event_id,
-                    len(state.responses) + 1,
+                    min(len(state.responses) + 1, 3),
                     rejected,
                     config_metadata,
                 ),
@@ -354,12 +443,14 @@ class ReviewService:
             checkpoint_review = snapshot.values.get("review")
             if checkpoint_review is None:
                 graph.invoke({"request": history.request}, config)
-                checkpoint_review = graph.get_state(config).values["review"]
+                checkpoint_review = _checkpoint_review(graph, config)
 
             applied_events = (
                 len(checkpoint_review.responses)
                 + len(checkpoint_review.rebuttals)
-                + (1 if checkpoint_review.escalation_summary is not None else 0)
+                + (checkpoint_review.closure_response is not None)
+                + (checkpoint_review.escalation_summary is not None)
+                + (checkpoint_review.human_decision is not None)
             )
             if applied_events > len(events):
                 raise PersistenceConflict("checkpoint is ahead of canonical journal")
@@ -372,13 +463,23 @@ class ReviewService:
                 raise PersistenceConflict("checkpoint diverges from canonical journal")
 
             for event in events[applied_events:]:
+                if isinstance(event, HumanDecision):
+                    record_human_decision(graph, config, event)
+                    continue
                 graph.invoke(Command(resume=event), config)
 
-            final_review = graph.get_state(config).values["review"]
+            final_review = _checkpoint_review(graph, config)
             if final_review != canonical:
                 raise PersistenceConflict(
                     "checkpoint did not converge to canonical journal"
                 )
+
+
+def _checkpoint_review(graph: CompiledStateGraph, config: RunnableConfig) -> ReviewState:
+    review = graph.get_state(config).values.get("review")
+    if review is None:
+        raise PersistenceConflict("another process is still creating the checkpoint")
+    return review
 
 
 def _jsonable(value: object) -> Any:

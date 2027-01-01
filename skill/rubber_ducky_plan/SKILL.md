@@ -67,7 +67,9 @@ rubber-ducky-plan status <thread-id>
 rubber-ducky-plan review <thread-id> <event-id> [--provider P --model M]
 rubber-ducky-plan respond <thread-id> <event-id> --input <response.json>
 rubber-ducky-plan rebut <thread-id> <event-id> --input <rebuttal.json>
+rubber-ducky-plan respond-closure <thread-id> <event-id> --input <closure.json>
 rubber-ducky-plan resume <thread-id> <event-id> --input <summary.json>
+rubber-ducky-plan resolve <thread-id> <event-id> --input <decision.json>
 ```
 
 The `rebut` input carries a `revised_plan` field: a full plan document when any
@@ -92,7 +94,15 @@ Exit codes:
 
 If the MCP server is configured, workers may use the equivalent
 `rubber_ducky_plan_start`, `rubber_ducky_plan_status`, `rubber_ducky_plan_generate`,
-`rubber_ducky_plan_respond`, `rubber_ducky_plan_rebut`, and `rubber_ducky_plan_resume` tools.
+`rubber_ducky_plan_respond`, `rubber_ducky_plan_rebut`,
+`rubber_ducky_plan_respond_closure`, `rubber_ducky_plan_resume`, and
+`rubber_ducky_plan_resolve` tools.
+`review` (`rubber_ducky_plan_generate`) also gets the closure check from the configured
+model after a rebuttal that requested CLOSURE-CHECK. Use `respond-closure` only for one
+that another reviewer wrote.
+After an escalation, use `resolve` only to record a decision that the human has
+told you. Never decide yourself.
+
 Reuse the same thread and event IDs when switching between CLI and MCP; both
 call the same durable service.
 
@@ -114,14 +124,16 @@ Treat global `.env` as credential input only: provider/model/XDG settings in it
 are ignored for configuration selection, and variable interpolation is off.
 
 When acting as the reviewer, never write files or invoke CLI/MCP write
-operations. Return only the protocol-formatted Review Response to the worker.
-The worker records it with `respond`.
+operations. Return only the protocol-formatted Review Response to the worker,
+or a Closure Response if the worker requested CLOSURE-CHECK. The worker records
+a Review Response with `respond` and a Closure Response with `respond-closure`.
 
 ## Fallback
 
 If `rubber-ducky-plan` is unavailable, follow the Markdown protocol manually. The
 worker owns `rubber_ducky/<task-id>-<short-slug>.md`, records every message
-verbatim, enforces the three-round limit, and escalates unresolved deadlocks.
+verbatim, enforces the three-round limit and its single
+closure check, and escalates unresolved deadlocks.
 
 Do not mix CLI and manual logging within the same review unless recovering from
 a CLI failure and the operator explicitly chooses the fallback.

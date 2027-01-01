@@ -22,7 +22,7 @@ from rubber_ducky.core.cli import (
     _result,
 )
 from rubber_ducky_protocol.lifecycle import InvalidTransition
-from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
+from rubber_ducky_protocol.models import ClosureResponse, EscalationSummary, ReviewResponse
 from rubber_ducky.core.persistence import PersistenceConflict, ReviewNotFound
 from rubber_ducky.core.version import add_version_option
 
@@ -42,7 +42,7 @@ def _parser() -> JsonArgumentParser:
     status = commands.add_parser("status")
     status.add_argument("thread_id")
 
-    for name in ("respond", "resume"):
+    for name in ("respond", "respond-closure", "resume"):
         event = commands.add_parser(name)
         event.add_argument("thread_id")
         event.add_argument("event_id")
@@ -84,6 +84,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 arguments.thread_id,
                 arguments.event_id,
                 _read_model(arguments.input, ReviewResponse),
+            )
+        elif arguments.command == "respond-closure":
+            state = service.submit(
+                arguments.thread_id,
+                arguments.event_id,
+                _read_model(arguments.input, ClosureResponse),
             )
         elif arguments.command == "rebut":
             rebuttal = _read_model(arguments.input, AdrRebuttal)

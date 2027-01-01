@@ -13,7 +13,7 @@ It reviews three kinds of artifact through one shared protocol:
 - **Plan review** — the reviewed artifact is a structured plan document. CLI
   `rubber-ducky-plan`, MCP tools `rubber_ducky_plan_*`, skill `rubber_ducky_plan`.
 - **ADR review** — the reviewed artifact is exact Proposed ADR Markdown plus
-  immutable evidence. CLI `rubber-ducky-adr`, five MCP tools
+  immutable evidence. CLI `rubber-ducky-adr`, six MCP tools
   `rubber_ducky_adr_*`, skill `rubber_ducky_adr`. Reviewer responses come from
   a separate read-only context; there is no automatic ADR generation tool.
 
@@ -36,11 +36,14 @@ and reviewer configuration; only the payload differs.
    resolved merely because the calling agent accepted it; the reviewer must
    verify the change.
 5. The exchange continues until the reviewer returns `APPROVE`, or until the
-   third and final review round. If blockers remain after round three, the
-   agents record their final positions and ask a human to choose the best
-   course of action.
+   third and final review round.
+6. If blockers remain after round three and the calling agent fixes any of them,
+   it can ask for one closure check. The reviewer then checks only the concerns
+   still open, raises no new ones, and approves the review if all are resolved.
+7. Otherwise the agents record their final positions and ask a human to choose
+   the best course of action.
 
-There are at most three reviewer responses and at most one calling-agent
+There are at most three review rounds and at most one calling-agent
 rebuttal after each response—not three sets of three rebuttals. The MCP server
 enforces the order and required response fields. The bundled agent skill tells
 the calling agent to evaluate concerns honestly rather than automatically
@@ -57,8 +60,9 @@ uv tool install --editable '.[anthropic,openai,openrouter]'
 command -v rubber-ducky-mcp
 ```
 
-This installs seven executables: the `rubber-ducky-code`, `rubber-ducky-plan`,
-and `rubber-ducky-adr` CLIs, and four MCP servers — `rubber-ducky-mcp` (all
+This installs nine executables: the `rubber-ducky-code`, `rubber-ducky-plan`,
+`rubber-ducky-adr`, `rubber-ducky-measure` and `rubber-ducky-dataset` CLIs, and four
+MCP servers — `rubber-ducky-mcp` (all
 toolsets), `rubber-ducky-code-mcp`, `rubber-ducky-plan-mcp`, and
 `rubber-ducky-adr-mcp`. The final command prints the
 absolute path used in the MCP client configuration below. Install only the
@@ -100,7 +104,7 @@ The application's published metadata installs the protocol from one exact commit
 Versions 0.3.0 and older take it from the `main` branch instead, so reinstalling one can bring in a newer protocol.
 In development, the `uv` workspace override uses `packages/rubber-ducky-protocol` from the same checkout instead.
 
-`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr`, `rubber-ducky-measure` and `rubber-ducky-mcp` accept it.
+`--version` prints the installed version. `rubber-ducky-code`, `rubber-ducky-plan`, `rubber-ducky-adr`, `rubber-ducky-measure`, `rubber-ducky-dataset` and `rubber-ducky-mcp` accept it.
 
 #### Changing the protocol
 
@@ -167,7 +171,31 @@ rubber-ducky-code --workspace /path/to/project status THREAD
 rubber-ducky-code --workspace /path/to/project review THREAD EVENT --provider openai --model MODEL
 rubber-ducky-code --workspace /path/to/project respond THREAD EVENT --input response.json
 rubber-ducky-code --workspace /path/to/project rebut THREAD EVENT --input rebuttal.json
+rubber-ducky-code --workspace /path/to/project respond-closure THREAD EVENT --input closure.json
 rubber-ducky-code --workspace /path/to/project resume THREAD EVENT --input summary.json
+rubber-ducky-code --workspace /path/to/project resolve THREAD EVENT --input decision.json
+```
+
+`review` asks the configured model for the reviewer's next message: a numbered
+response, or the closure check after a rebuttal that requested CLOSURE-CHECK. Use
+`respond` and `respond-closure` only for what another reviewer wrote.
+
+`resolve` records what you decided about an escalated review, which ends it as
+`resolved`. ADR reviews have no such step. The input is:
+
+```json
+{"outcome": "sided_with_worker", "decision": "The guard is not needed."}
+```
+
+`outcome` is `sided_with_reviewer`, `sided_with_worker` or `other`.
+
+`respond-closure` takes one finding for each concern that is still open:
+
+```json
+{
+  "findings": [{"concern_id": "B1", "resolved": true, "reason": "The guard is there."}],
+  "verdict": "APPROVE"
+}
 ```
 
 Use a fresh event ID for each `rubber-ducky-code review` command, such as `response-1`.
@@ -202,7 +230,8 @@ A plan review request carries a structured `plan` instead:
 A `rubber-ducky-plan rebut` input carries `revised_plan` (a full plan document, or
 `null` when nothing changed) in place of the code domain's `revised_diff`.
 
-`rubber-ducky-adr` exposes `start`, `status`, `respond`, `rebut`, and `resume`
+`rubber-ducky-adr` exposes `start`, `status`, `respond`, `rebut`,
+`respond-closure`, and `resume`
 only. Start requires `--evidence evidence.json`; an accepted-concern rebuttal
 requires a revised evidence file. See `skill/rubber_ducky_adr/SKILL.md` for the
 exact payload and human-acceptance boundary.
@@ -545,6 +574,70 @@ differences show. No range is given when there are too few cases or they all agr
 does not make the number certain. Runs are only compared when they used the same cases,
 repeat count and matcher.
 
+### Collecting reviews in a dataset
+
+rubber-ducky can keep a copy of every finished code or plan review in one file, across
+all your projects, for training models or for finding rules that help coding agents. It
+is off until you turn it on in `~/.config/rubber_ducky/config.json`, next to `reviewer`:
+
+```json
+{
+  "dataset": {
+    "capture": "issues_only"
+  }
+}
+```
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| `capture` | `off`; `issues_only`: reviews that raised a concern or suggestion; `all` | `off` |
+| `corpus_path` | an absolute path, or one that starts with `~` | `~/.local/share/rubber_ducky/dataset/corpus.jsonl`, or below `XDG_DATA_HOME` if that is set |
+| `scrub` | `true`, `false` | `true` |
+| `payload` | `full`; `hash`: a digest in place of each diff and plan | `full` |
+
+`RUBBER_DUCKY_DATASET_CAPTURE` and `RUBBER_DUCKY_DATASET_PATH` override the first two.
+`rubber-ducky-dataset settings` shows what is in effect.
+
+The file has one JSON object per line: the request, every message, how the review
+ended, and when. A review that you `resolve` later replaces its escalated entry. If an
+entry can't be written, the review still succeeds and a warning goes to stderr. ADR
+reviews and the test reviews of `rubber-ducky-measure` are not collected.
+
+**Privacy.** The file stays on your computer, readable only by your account. With
+`scrub` on, common secrets and personal details are replaced before an entry is written:
+
+- private keys, and keys that start the way a well-known provider's keys do;
+- passwords in URLs;
+- values with a letter and a digit, of 8 characters or more, that are assigned to a name
+  with `password`, `passphrase`, `secret`, `token`, `credential`, or `api`, `access` or
+  `private` before `key`, such as `password = "..."` or `DB_PASSWORD=...`;
+- most long random text, such as `hV7kQz2mXw9RtLp4Bs8c`;
+- email addresses, and the account name in a home folder.
+
+This is best effort: other secrets and names stay in, and sometimes harmless text is
+replaced. Read the entries before you share them. `payload: hash` leaves out the code
+itself, but not what the messages say about it.
+
+To collect reviews made earlier, or with other settings, write them to a new file. The
+journals are not changed:
+
+```bash
+rubber-ducky-dataset export --workspace /path/to/project --output reviews.jsonl
+```
+
+Repeat `--workspace` for more projects. `--issues-only`, `--no-scrub` and
+`--payload hash` work like the settings, but the settings file does not apply here:
+without these options, every finished review is written, scrubbed and with its full
+payload. `rubber-ducky-dataset stats reviews.jsonl`
+counts and measures the entries. In 164 reviews of one project an entry took 30 KB in
+the middle case and 192 KB at most; gzip makes the file about four times smaller.
+
+Collecting needs file locks, which Windows lacks: there it only gives a warning, but
+`export` can still be used.
+
+Nothing is ever uploaded. The file loads with
+`datasets.load_dataset("json", data_files="reviews.jsonl")`.
+
 ### Going back to an older version
 
 Older versions reject a review that contains data they don't know, with
@@ -555,15 +648,19 @@ to go back.
 - 0.2.0 and older cannot read reviews with withdrawn concerns (added in 0.3.0).
 - 0.3.2 and older cannot read reviews that took more than one model call and were made
   by 0.4.0 or later.
+- 0.6.0 and older cannot read reviews that used a closure check (added in 0.7.0).
+- 0.7.0 and older cannot read reviews with a human decision (added in 0.8.0).
 
 ## MCP
 
 The unified server `rubber-ducky-mcp` exposes all review modes on one process: the
 code tools `rubber_ducky_code_start`, `rubber_ducky_code_status`, `rubber_ducky_code_generate`,
-`rubber_ducky_code_respond`, `rubber_ducky_code_rebut`, `rubber_ducky_code_resume`, and the
+`rubber_ducky_code_respond`, `rubber_ducky_code_rebut`,
+`rubber_ducky_code_respond_closure`, `rubber_ducky_code_resume`, `rubber_ducky_code_resolve`, and the
 plan tools `rubber_ducky_plan_start`, `rubber_ducky_plan_status`, `rubber_ducky_plan_generate`,
-`rubber_ducky_plan_respond`, `rubber_ducky_plan_rebut`, `rubber_ducky_plan_resume`, and
-the five `rubber_ducky_adr_*` tools. It uses stdio;
+`rubber_ducky_plan_respond`, `rubber_ducky_plan_rebut`,
+`rubber_ducky_plan_respond_closure`, `rubber_ducky_plan_resume`, `rubber_ducky_plan_resolve`, and
+the six `rubber_ducky_adr_*` tools. It uses stdio;
 MCP clients start it automatically. The standalone `rubber-ducky-code-mcp` and
 `rubber-ducky-plan-mcp` and `rubber-ducky-adr-mcp` servers expose only their
 own toolset if you prefer to register a single review mode.
@@ -671,7 +768,7 @@ Add this to the `mcpServers` object in
 }
 ```
 
-Restart clients that were already running, then verify that all seventeen
+Restart clients that were already running, then verify that all 22
 `rubber_ducky_code_*`, `rubber_ducky_plan_*`, and `rubber_ducky_adr_*` tools are available. A quick end-to-end
 check should start a review in a disposable workspace, generate a reviewer
 response, and query its status.

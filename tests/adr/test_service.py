@@ -74,6 +74,50 @@ def test_service_starts_review_with_exact_evidence_artifact(tmp_path: Path) -> N
         service.status("review-1")
 
 
+def test_a_refused_second_start_changes_nothing(tmp_path: Path) -> None:
+    markdown = adr_markdown()
+    evidence_json = make_evidence_json(markdown)
+    request = AdrReviewRequest(
+        task_id="ADR-108",
+        title="Add ADR review mode",
+        proposed_solution="Reuse protocol v1.3.",
+        adr_markdown=markdown,
+        adr_sha256=sha256(markdown.encode()).hexdigest(),
+        repository_revision="abc123",
+        evidence=AdrEvidenceReference(
+            schema_version="1.0",
+            relative_path=(
+                "ADR-108-adr-review/artifacts/"
+                "round-1-request-evidence.json"
+            ),
+            sha256=sha256(evidence_json.encode()).hexdigest(),
+        ),
+    )
+    service = AdrReviewService(tmp_path)
+
+    state = service.start_with_evidence(
+        "review-1",
+        "adr-review",
+        AdrStartInput(request=request, evidence_json=evidence_json),
+    )
+
+    assert state.status is ReviewStatus.AWAITING_REVIEW_RESPONSE
+    longer = evidence_json + "\n"
+    reference = request.evidence.model_copy(
+        update={"sha256": sha256(longer.encode()).hexdigest()}
+    )
+    second = request.model_copy(update={"evidence": reference})
+
+    with pytest.raises(ArtifactConflict):
+        service.start_with_evidence(
+            "review-1",
+            "adr-review",
+            AdrStartInput(request=second, evidence_json=longer),
+        )
+
+    assert service.status("review-1") == state
+
+
 def test_plain_start_is_rejected_without_evidence(tmp_path: Path) -> None:
     service = AdrReviewService(tmp_path)
 

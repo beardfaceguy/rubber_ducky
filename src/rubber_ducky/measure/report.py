@@ -118,7 +118,7 @@ def _read_journal(folder: Path, groups: dict[tuple[str, _Reviewer], _Group]) -> 
         # One transaction, so every table is read as of the same moment.
         journal.execute("BEGIN")
         modes = {
-            thread_id: _mode(json.loads(request))
+            thread_id: review_mode(json.loads(request))
             for thread_id, request in journal.execute(
                 "SELECT thread_id, request_json FROM reviews"
             )
@@ -141,7 +141,7 @@ def _read_journal(folder: Path, groups: dict[tuple[str, _Reviewer], _Group]) -> 
     return list(modes.values()).count("adr")
 
 
-def _mode(request: dict[str, Any]) -> str:
+def review_mode(request: dict[str, Any]) -> str:
     if "relevant_diff" in request:
         return "code"
     return "plan" if "plan" in request else "adr"
@@ -161,10 +161,17 @@ def _read_events(journal: sqlite3.Connection, threads: dict[str, _Thread]) -> No
     for thread_id, event_type, payload_json, metadata_json in events:
         thread = threads[thread_id]
         payload = json.loads(payload_json)
-        if event_type == "review_response":
+        if event_type in ("review_response", "closure_response"):
             metadata = json.loads(metadata_json)
             reviewer = (metadata.get("provider"), metadata.get("model"))
             thread.usages[reviewer].append(ReviewUsage.from_metadata(metadata))
+        if event_type == "closure_response":
+            thread.resolved.update(
+                finding["concern_id"]
+                for finding in payload["findings"]
+                if finding["resolved"]
+            )
+        elif event_type == "review_response":
             for concern in payload["blocking_concerns"]:
                 thread.raised_by[concern["id"]] = reviewer
             thread.resolved.update(payload["resolved_concern_ids"])

@@ -1,4 +1,6 @@
 import asyncio
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -30,6 +32,8 @@ def test_unified_server_explains_the_review_loop() -> None:
         "CLARIFY",
         "RE-REVIEW",
         "FINAL-POSITION",
+        "CLOSURE-CHECK",
+        "*_respond_closure",
         "WITHDRAWN",
         "three rounds",
         "expected_event",
@@ -48,7 +52,7 @@ def test_single_mode_servers_explain_their_own_mode(server, mode: str) -> None:
 
 
 def test_adr_only_instructions_do_not_offer_generate() -> None:
-    assert "call *_generate" not in server_instructions(["adr"])
+    assert "*_generate" not in server_instructions(["adr"])
 
 
 def test_unknown_mode_is_rejected() -> None:
@@ -72,3 +76,27 @@ def test_adr_respond_explains_missing_generate() -> None:
 
     assert "no ADR generate tool" in respond
     assert "Never write a reviewer response yourself" in respond
+
+
+@pytest.mark.parametrize("mode", ["code", "plan", "adr"])
+def test_workers_are_told_to_check_a_claim_before_accepting_it(mode: str) -> None:
+    assert "check the code that produces" in server_instructions([mode])
+
+
+@pytest.mark.parametrize("mode", ["code", "plan", "adr"])
+def test_instructions_cover_an_escalation_in_round_three(mode: str) -> None:
+    instructions = server_instructions([mode])
+
+    assert "ESCALATE: in rounds 1-2 go to step 5; in round 3 see step 4" in instructions
+    assert "call *_resume without it" in instructions
+
+
+def test_the_readme_counts_the_tools_and_commands() -> None:
+    root = Path(__file__).parents[1]
+    readme = (root / "README.md").read_text()
+    scripts = tomllib.loads((root / "pyproject.toml").read_text())["project"]["scripts"]
+
+    assert f"all {len(_descriptions(unified_server))}\n" in readme
+    assert len(scripts) == 9 and "installs nine executables" in readme
+    for name in scripts:
+        assert f"`{name}`" in readme, name

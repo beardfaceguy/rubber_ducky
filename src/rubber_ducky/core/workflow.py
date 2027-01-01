@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable
 from typing import Literal, TypedDict
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -17,7 +18,7 @@ from rubber_ducky_protocol.lifecycle import (
     expected_event_type,
     start_review,
 )
-from rubber_ducky_protocol.models import ReviewRequestBase
+from rubber_ducky_protocol.models import HumanDecision, ReviewRequestBase
 
 
 class ReviewWorkflowState(TypedDict, total=False):
@@ -27,10 +28,13 @@ class ReviewWorkflowState(TypedDict, total=False):
     review: ReviewState
 
 
+# The graph ends at ESCALATED. A human's decision, which may come much later or
+# never, is added to the finished graph by ``record_human_decision``.
 _TERMINAL_STATUSES = {
     ReviewStatus.APPROVED,
     ReviewStatus.WITHDRAWN,
     ReviewStatus.ESCALATED,
+    ReviewStatus.RESOLVED,
 }
 
 
@@ -59,7 +63,10 @@ def _wait_for_event(state: ReviewWorkflowState) -> ReviewWorkflowState:
         "status": review.status.value,
         "event_type": event_type,
     }
-    if review.status is not ReviewStatus.AWAITING_ESCALATION_SUMMARY:
+    if review.status not in {
+        ReviewStatus.AWAITING_CLOSURE_RESPONSE,
+        ReviewStatus.AWAITING_ESCALATION_SUMMARY,
+    }:
         payload["round"] = expected_round
     validation_error: str | None = None
     while True:
@@ -79,6 +86,23 @@ def _wait_for_event(state: ReviewWorkflowState) -> ReviewWorkflowState:
 
 def _route_after_event(state: ReviewWorkflowState) -> Literal["wait", "end"]:
     return "end" if state["review"].status in _TERMINAL_STATUSES else "wait"
+
+
+def record_human_decision(
+    graph: CompiledStateGraph,
+    config: RunnableConfig,
+    decision: HumanDecision,
+) -> None:
+    """Add the human's decision to a graph that ended with an escalation."""
+
+    review = graph.get_state(config).values["review"]
+    if review.human_decision == decision:
+        return  # Another process that sent the same decision was faster.
+    graph.update_state(
+        config,
+        {"review": apply_event(review, decision)},
+        as_node="wait_for_event",
+    )
 
 
 def build_review_graph(

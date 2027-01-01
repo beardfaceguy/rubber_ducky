@@ -18,7 +18,9 @@ def test_mcp_tools_expose_validated_service_contracts(tmp_path: Path) -> None:
         "rubber_ducky_code_respond",
         "rubber_ducky_code_generate",
         "rubber_ducky_code_rebut",
+        "rubber_ducky_code_respond_closure",
         "rubber_ducky_code_resume",
+        "rubber_ducky_code_resolve",
     }
     assert all(tool.annotations.idempotent_hint is True for tool in tools)
     assert all(tool.annotations.read_only_hint is False for tool in tools)

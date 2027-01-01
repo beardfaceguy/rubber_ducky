@@ -1,7 +1,6 @@
 """Evidence-aware durable service for ADR reviews."""
 
 import json
-import time
 from collections.abc import Mapping
 from hashlib import sha256
 from threading import Lock
@@ -18,7 +17,6 @@ from rubber_ducky.adr.models import (
 from rubber_ducky.core.audit import (
     ArtifactConflict,
     ArtifactEvidence,
-    AuditIdentityConflict,
     AuditLog,
 )
 from rubber_ducky_protocol.lifecycle import ReviewEvent, ReviewState, apply_event
@@ -137,7 +135,7 @@ class AdrReviewService(ReviewService):
         evidence_bytes = start_input.evidence_json.encode("utf-8")
         if sha256(evidence_bytes).hexdigest() != request.evidence.sha256:
             raise ArtifactConflict("evidence SHA-256 does not match exact bytes")
-        evidence = self._validate_evidence(
+        self._validate_evidence(
             start_input.evidence_json,
             schema_version=request.evidence.schema_version,
             repository_revision=request.repository_revision,
@@ -174,52 +172,8 @@ class AdrReviewService(ReviewService):
             raise PersistenceConflict("stored ADR identity does not match request")
 
         self.store.create_review(thread_id, request, audit_slug=slug)
-        if not self.store.is_event_audited(thread_id, "request"):
-            audit.append_prepared(
-                request,
-                event_id="request",
-                evidence=adr_artifact,
-                audit_metadata={
-                    "evidence.path": evidence_artifact.relative_path,
-                    "evidence.sha256": evidence_artifact.sha256,
-                    "evidence.schema_version": evidence["schema_version"],
-                },
-            )
-            self.store.mark_event_audited(thread_id, "request")
+        self._write_missing_audit(thread_id)
         return self.status(thread_id)
-
-    def _open_or_create_audit(
-        self,
-        task_id: str,
-        slug: str,
-        thread_id: str,
-    ) -> AuditLog:
-        last_incomplete: FileNotFoundError | None = None
-        for attempt in range(50):
-            try:
-                return AuditLog.open(
-                    self.workspace_root,
-                    task_id,
-                    slug,
-                    thread_id=thread_id,
-                )
-            except FileNotFoundError as error:
-                last_incomplete = error
-                try:
-                    return AuditLog.create(
-                        self.workspace_root,
-                        task_id,
-                        slug,
-                        thread_id=thread_id,
-                    )
-                except FileExistsError:
-                    if attempt == 49:
-                        break
-                    time.sleep(0.001)
-            except AuditIdentityConflict as error:
-                raise PersistenceConflict(str(error)) from error
-        assert last_incomplete is not None
-        raise last_incomplete
 
     def submit_adr_rebuttal(
         self,
@@ -244,10 +198,7 @@ class AdrReviewService(ReviewService):
                         "evidence SHA-256 does not match exact bytes"
                     )
             state = self.status(thread_id)
-            if not self.store.is_event_audited(thread_id, event_id):
-                audit = self._open_audit(thread_id, history)
-                self._append_rebuttal_audit(audit, event_id, rebuttal)
-                self.store.mark_event_audited(thread_id, event_id)
+            self._write_missing_audit(thread_id)
             return state
         state = self.status(thread_id)
         if rebuttal.repository_revision != state.request.repository_revision:
@@ -266,7 +217,7 @@ class AdrReviewService(ReviewService):
             != rebuttal.revised_evidence.sha256
         ):
             raise ArtifactConflict("evidence SHA-256 does not match exact bytes")
-        evidence = self._validate_evidence(
+        self._validate_evidence(
             rebuttal_input.evidence_json,
             schema_version=rebuttal.revised_evidence.schema_version,
             repository_revision=rebuttal.repository_revision,
@@ -300,62 +251,41 @@ class AdrReviewService(ReviewService):
             raise PersistenceConflict("stored ADR identity does not match rebuttal")
 
         append_result = self.store.append_event_once(thread_id, event_id, rebuttal)
-        if append_result.appended or not self.store.is_event_audited(
-            thread_id, event_id
-        ):
-            self._append_rebuttal_audit(
-                audit,
-                event_id,
-                rebuttal,
-                adr_artifact=adr_artifact,
-                evidence_artifact=evidence_artifact,
-                schema_version=str(evidence["schema_version"]),
-            )
-            self.store.mark_event_audited(thread_id, event_id)
-        updated_history = self.store.load_history(thread_id)
-        self._reconcile_graph(thread_id, updated_history, append_result.state)
+        self._write_missing_audit(thread_id)
+        self._update_graph(thread_id)
         return append_result.state
 
-    @staticmethod
-    def _append_rebuttal_audit(
+    def _append_audit(
+        self,
         audit: AuditLog,
         event_id: str,
-        rebuttal: AdrRebuttal,
-        *,
-        adr_artifact: ArtifactEvidence | None = None,
-        evidence_artifact: ArtifactEvidence | None = None,
-        schema_version: str | None = None,
+        message: ReviewRequestBase | ReviewEvent,
+        metadata: Mapping[str, str],
     ) -> None:
-        if not rebuttal.is_unchanged() and adr_artifact is None:
-            assert rebuttal.revised_evidence is not None
-            assert rebuttal.revised_adr_sha256 is not None
-            evidence_artifact = ArtifactEvidence(
-                relative_path=rebuttal.revised_evidence.relative_path,
-                sha256=rebuttal.revised_evidence.sha256,
-            )
-            adr_artifact = ArtifactEvidence(
-                relative_path=(
-                    rebuttal.revised_evidence.relative_path.removesuffix(
-                        "-evidence.json"
-                    )
-                    + ".md"
-                ),
-                sha256=rebuttal.revised_adr_sha256,
-            )
-            schema_version = rebuttal.revised_evidence.schema_version
-        metadata = None
-        if evidence_artifact is not None:
-            assert schema_version is not None
-            metadata = {
-                "evidence.path": evidence_artifact.relative_path,
-                "evidence.sha256": evidence_artifact.sha256,
-                "evidence.schema_version": schema_version,
-            }
+        if isinstance(message, AdrReviewRequest):
+            evidence, adr_sha256 = message.evidence, message.adr_sha256
+        elif isinstance(message, AdrRebuttal) and not message.is_unchanged():
+            assert message.revised_evidence is not None
+            assert message.revised_adr_sha256 is not None
+            evidence = message.revised_evidence
+            adr_sha256 = message.revised_adr_sha256
+        else:
+            super()._append_audit(audit, event_id, message, metadata)
+            return
         audit.append_prepared(
-            rebuttal,
+            message,
             event_id=event_id,
-            evidence=adr_artifact,
-            audit_metadata=metadata,
+            evidence=ArtifactEvidence(
+                relative_path=(
+                    evidence.relative_path.removesuffix("-evidence.json") + ".md"
+                ),
+                sha256=adr_sha256,
+            ),
+            audit_metadata={
+                "evidence.path": evidence.relative_path,
+                "evidence.sha256": evidence.sha256,
+                "evidence.schema_version": evidence.schema_version,
+            },
         )
 
     @staticmethod

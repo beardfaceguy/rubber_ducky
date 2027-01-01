@@ -6,19 +6,35 @@ available; the mutable Markdown log is not itself a cryptographic trust root.
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from hmac import compare_digest
 from html import escape
 from pathlib import Path
+from uuid import uuid4
+
+from rubber_ducky.core import file_lock
 
 from rubber_ducky_protocol.models import (
+    ClosureResponse,
     Concern,
+    DecisionOutcome,
     EscalationSummary,
+    HumanDecision,
     RebuttalBase,
     ReviewRequestBase,
     ReviewResponse,
+)
+
+AuditEvent = (
+    ReviewRequestBase
+    | ReviewResponse
+    | RebuttalBase
+    | ClosureResponse
+    | EscalationSummary
+    | HumanDecision
 )
 
 _TASK_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -35,12 +51,91 @@ def _validate_component(value: str, pattern: re.Pattern[str], name: str) -> str:
     return value
 
 
+def check_identifiers(thread_id: str, event_id: str | None = None) -> None:
+    """Refuse IDs that can't go into a log, before anything is stored."""
+
+    _validate_component(thread_id, _EVENT_ID_PATTERN, "thread ID")
+    if event_id is not None:
+        _validate_component(event_id, _EVENT_ID_PATTERN, "event ID")
+
+
+def loggable_event_id(event_id: str) -> str:
+    """Return an ID that the log accepts, for one that only the journal does.
+
+    Version 0.6.0 stored such IDs, and the log only needs to show them.
+    """
+
+    if _EVENT_ID_PATTERN.fullmatch(event_id):
+        return event_id
+    return "event-" + re.sub(r"[^A-Za-z0-9._:-]", "_", event_id)[:240]
+
+
 class AuditIdentityConflict(ValueError):
     """Raised when a log path belongs to a different review thread."""
 
 
 class ArtifactConflict(ValueError):
     """Raised when an existing artifact differs from the reviewed bytes."""
+
+
+def _is_unfinished(existing: bytes, content: bytes) -> bool:
+    """Whether an older version created the file, but ended before writing to it.
+
+    Any other difference may be the content of another request: keep that.
+    """
+
+    return bool(content) and not existing
+
+
+def _create_whole(path: Path, content: bytes) -> bool:
+    """Create ``path`` with all of ``content``, and return whether it did.
+
+    The process may end at any point, so the content is first written under
+    another name. An empty file is what older versions left behind in that case,
+    and is replaced. Of several callers, only one creates the file.
+    """
+
+    temporary = path.with_name(f".{uuid4().hex}.tmp")
+    try:
+        temporary.write_bytes(content)
+        while True:
+            try:
+                os.link(temporary, path)
+                return True
+            except FileExistsError:
+                pass
+            except OSError:  # A file system without hard links.
+                try:
+                    path.open("xb").close()
+                except FileExistsError:
+                    pass
+            try:
+                replaced = _replace_unfinished(path, temporary, content)
+            except FileNotFoundError:  # Another caller removed it meanwhile.
+                continue
+            if replaced is not None:
+                return replaced
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _replace_unfinished(path: Path, temporary: Path, content: bytes) -> bool | None:
+    """Replace ``path`` if it is unfinished, and return whether it was.
+
+    Return None if another caller replaced it while this one waited.
+    """
+
+    with path.open("rb") as existing:
+        file_lock.acquire_if_possible(existing.fileno(), path)
+        if not os.path.samestat(os.fstat(existing.fileno()), path.stat()):
+            return None
+        if not _is_unfinished(existing.read(), content):
+            return False
+        if file_lock.available():
+            os.replace(temporary, path)
+            return True
+    os.replace(temporary, path)  # Windows replaces only files that are closed.
+    return True
 
 
 def _log_header(thread_id: str | None) -> str:
@@ -144,6 +239,21 @@ def _render_rebuttal(rebuttal: RebuttalBase) -> str:
     )
 
 
+def _render_closure(response: ClosureResponse) -> str:
+    findings = "\n".join(
+        f"{finding.concern_id}: {'resolved' if finding.resolved else 'still open'}"
+        f" — {finding.reason}"
+        for finding in response.findings
+    )
+    return (
+        "## Closure Response\n"
+        "### Findings on Open Concerns\n"
+        f"{findings}\n"
+        "\n"
+        f"**Verdict:** {response.verdict.value}\n"
+    )
+
+
 def _render_escalation(summary: EscalationSummary) -> str:
     concerns = "; ".join(
         f"{concern.concern_id}: {concern.status}"
@@ -155,6 +265,19 @@ def _render_escalation(summary: EscalationSummary) -> str:
         f"**Worker's final position:** {summary.worker_position}\n"
         f"**Reviewer's final position:** {summary.reviewer_position}\n"
         f"**Decision needed from operator:** {summary.decision_needed}\n"
+    )
+
+
+def _render_human_decision(decision: HumanDecision) -> str:
+    outcome = {
+        DecisionOutcome.SIDED_WITH_REVIEWER: "sided with the reviewer",
+        DecisionOutcome.SIDED_WITH_WORKER: "sided with the worker",
+        DecisionOutcome.OTHER: "other",
+    }[decision.outcome]
+    return (
+        "## Human Decision\n"
+        f"**Outcome:** {outcome}\n"
+        f"**Decision:** {decision.decision}\n"
     )
 
 
@@ -203,21 +326,13 @@ class AuditLog:
         artifacts_dir = audit_root / key / "artifacts"
         log_path = audit_root / f"{key}.md"
 
-        audit_root.mkdir(parents=True, exist_ok=True)
-        log_created = False
-        try:
-            with log_path.open(
-                "x",
-                encoding="utf-8",
-                errors="strict",
-            ) as log_file:
-                log_created = True
-                log_file.write(_log_header(thread_id))
-            artifacts_dir.mkdir(parents=True, exist_ok=True)
-        except Exception:
-            if log_created:
-                log_path.unlink(missing_ok=True)
-            raise
+        header = _log_header(thread_id).encode("utf-8")
+        if log_path.exists() and not _is_unfinished(log_path.read_bytes(), header):
+            raise FileExistsError(f"review audit {key!r} already exists")
+        # The log comes last: once it exists, the review can be opened.
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        if not _create_whole(log_path, header):
+            raise FileExistsError(f"review audit {key!r} already exists")
         return cls(
             workspace_root=workspace_root,
             thread_id=thread_id,
@@ -248,20 +363,25 @@ class AuditLog:
         audit_root = workspace_root / "rubber_ducky"
         log_path = audit_root / f"{key}.md"
         artifacts_dir = audit_root / key / "artifacts"
-        if (
-            not log_path.is_file()
-            or log_path.is_symlink()
-            or not artifacts_dir.is_dir()
-            or artifacts_dir.is_symlink()
-        ):
-            raise FileNotFoundError(f"review audit {key!r} is incomplete")
-        log_text = log_path.read_text(encoding="utf-8")
+        incomplete = FileNotFoundError(f"review audit {key!r} is incomplete")
+        if not log_path.is_file() or log_path.is_symlink():
+            raise incomplete
+        # A crash may have cut a message short within a character.
+        log_text = log_path.read_text(encoding="utf-8", errors="replace")
+        header = _log_header(thread_id)
+        if _is_unfinished(log_text.encode("utf-8"), header.encode("utf-8")):
+            raise incomplete
         if not log_text.startswith(_LOG_HEADER):
             raise ValueError(f"review audit {key!r} has an invalid header")
         if thread_id is not None and not log_text.startswith(_log_header(thread_id)):
             raise AuditIdentityConflict(
                 f"review audit {key!r} belongs to a different thread"
             )
+        if log_text == header and not artifacts_dir.exists(follow_symlinks=False):
+            # An older version ended between creating the log and this folder.
+            artifacts_dir.mkdir(parents=True, exist_ok=True)
+        if not artifacts_dir.is_dir() or artifacts_dir.is_symlink():
+            raise incomplete
         return cls(
             workspace_root=workspace_root,
             thread_id=thread_id,
@@ -272,9 +392,17 @@ class AuditLog:
             artifacts_dir=artifacts_dir,
         )
 
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """Keep other processes from adding the same message meanwhile."""
+
+        with self.log_path.open("rb") as log_file:
+            file_lock.acquire_if_possible(log_file.fileno(), self.log_path)
+            yield
+
     def append(
         self,
-        event: ReviewRequestBase | ReviewResponse | RebuttalBase | EscalationSummary,
+        event: AuditEvent,
         *,
         event_id: str | None = None,
         audit_metadata: Mapping[str, str] | None = None,
@@ -334,16 +462,11 @@ class AuditLog:
     ) -> tuple[ArtifactEvidence, bool]:
         safe_name = _validate_component(name, _ARTIFACT_NAME_PATTERN, "artifact name")
         artifact_path = self.artifacts_dir / safe_name
-        artifact_created = False
-        try:
-            with artifact_path.open("xb") as artifact_file:
-                artifact_file.write(content)
-                artifact_created = True
-        except FileExistsError as error:
-            if artifact_path.read_bytes() != content:
-                raise ArtifactConflict(
-                    f"artifact {artifact_path.name!r} already exists with different bytes"
-                ) from error
+        artifact_created = _create_whole(artifact_path, content)
+        if not artifact_created and artifact_path.read_bytes() != content:
+            raise ArtifactConflict(
+                f"artifact {artifact_path.name!r} already exists with different bytes"
+            )
         return (
             ArtifactEvidence(
                 relative_path=artifact_path.relative_to(
@@ -356,7 +479,7 @@ class AuditLog:
 
     def append_prepared(
         self,
-        event: ReviewRequestBase | ReviewResponse | RebuttalBase | EscalationSummary,
+        event: AuditEvent,
         *,
         event_id: str | None = None,
         evidence: ArtifactEvidence | None = None,
@@ -380,8 +503,12 @@ class AuditLog:
             rendered_event = _render_response(event)
         elif isinstance(event, RebuttalBase):
             rendered_event = _render_rebuttal(event)
+        elif isinstance(event, ClosureResponse):
+            rendered_event = _render_closure(event)
         elif isinstance(event, EscalationSummary):
             rendered_event = _render_escalation(event)
+        elif isinstance(event, HumanDecision):
+            rendered_event = _render_human_decision(event)
         else:
             raise TypeError(f"unsupported audit event: {type(event).__name__}")
         metadata = self._metadata(safe_event_id, evidence, audit_metadata)

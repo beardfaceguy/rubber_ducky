@@ -14,9 +14,15 @@ from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field, JsonValue
 
 from rubber_ducky_protocol.lifecycle import ReviewState, expected_event_type
-from rubber_ducky_protocol.models import EscalationSummary, ReviewResponse
+from rubber_ducky_protocol.models import (
+    ClosureResponse,
+    EscalationSummary,
+    HumanDecision,
+    ReviewResponse,
+)
 from rubber_ducky.mcp_instructions import server_instructions
 from rubber_ducky.core.reviewer_config import load_reviewer_config
+from rubber_ducky.dataset.capture import capture_finished
 from rubber_ducky.core.usage import ReviewUsage, UsageRecorder
 from rubber_ducky.plan.models import PlanRebuttal, PlanReviewRequest, PlanReviewState
 from rubber_ducky.plan.service import PlanReviewService
@@ -80,12 +86,16 @@ def _generate_review(
 
 
 def _execute(
+    workspace: str,
     thread_id: str,
     operation: Callable[[], ReviewState],
     usage_recorder: UsageRecorder | None = None,
+    collect: bool = True,
 ) -> ReviewToolResult:
     try:
         state = operation()
+        if collect:
+            capture_finished(lambda: _service(workspace), thread_id, state)
         return _result(
             thread_id,
             state,
@@ -116,6 +126,7 @@ def start_review(
     request: PlanReviewRequest,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).start(thread_id, slug, request),
     )
@@ -123,8 +134,10 @@ def start_review(
 
 def review_status(workspace: str, thread_id: str) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).status(thread_id),
+        collect=False,
     )
 
 
@@ -135,6 +148,7 @@ def submit_review_response(
     response: ReviewResponse,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).submit(thread_id, event_id, response),
     )
@@ -151,6 +165,7 @@ def generate_review_response(
 ) -> ReviewToolResult:
     usage_recorder = UsageRecorder()
     return _execute(
+        workspace,
         thread_id,
         lambda: _generate_review(
             workspace,
@@ -173,8 +188,22 @@ def submit_rebuttal(
     rebuttal: PlanRebuttal,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).submit(thread_id, event_id, rebuttal),
+    )
+
+
+def submit_closure_response(
+    workspace: str,
+    thread_id: str,
+    event_id: str,
+    response: ClosureResponse,
+) -> ReviewToolResult:
+    return _execute(
+        workspace,
+        thread_id,
+        lambda: _service(workspace).submit(thread_id, event_id, response),
     )
 
 
@@ -185,13 +214,27 @@ def resume_escalation(
     summary: EscalationSummary,
 ) -> ReviewToolResult:
     return _execute(
+        workspace,
         thread_id,
         lambda: _service(workspace).submit(thread_id, event_id, summary),
     )
 
 
+def record_human_decision(
+    workspace: str,
+    thread_id: str,
+    event_id: str,
+    decision: HumanDecision,
+) -> ReviewToolResult:
+    return _execute(
+        workspace,
+        thread_id,
+        lambda: _service(workspace).submit(thread_id, event_id, decision),
+    )
+
+
 def register_tools(target: MCPServer) -> None:
-    """Register the six plan review tools onto ``target``."""
+    """Register the eight plan review tools onto ``target``."""
 
     target.tool(
         name="rubber_ducky_plan_start",
@@ -229,8 +272,9 @@ def register_tools(target: MCPServer) -> None:
         name="rubber_ducky_plan_generate",
         description=(
             "Get an independent review: the configured reviewer model writes the "
-            "next reviewer response, which is validated and recorded. This is the "
-            "normal way for the worker to get each round's review. provider/model "
+            "next reviewer response, or the closure response after a CLOSURE-CHECK, "
+            "which is validated and recorded. This is the normal way for the worker "
+            "to get each round's review. provider/model "
             "default to rubber ducky's config."
         ),
         annotations=_IDEMPOTENT_MODEL_WRITE,
@@ -239,24 +283,48 @@ def register_tools(target: MCPServer) -> None:
     target.tool(
         name="rubber_ducky_plan_rebut",
         description=(
-            "Worker: answer a REVISE response. Give ACCEPT, DISPUTE or CLARIFY with "
+            "Worker: when expected_event is rebuttal, answer the response. Give "
+            "ACCEPT, DISPUTE or CLARIFY with "
             "a reason for every blocking concern by ID, include revised_plan as the "
             "full revised plan (null when nothing changed), and request RE-REVIEW "
-            "(rounds 1-2), FINAL-POSITION (round 3) or WITHDRAWN."
+            "(rounds 1-2), CLOSURE-CHECK (round 3, when you fixed a concern), "
+            "FINAL-POSITION (round 3, when you fixed none) or WITHDRAWN."
         ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(submit_rebuttal)
     target.tool(
+        name="rubber_ducky_plan_respond_closure",
+        description=(
+            "Record, verbatim, a separate, independent reviewer's closure response: "
+            "whether the fixes sent with CLOSURE-CHECK resolve each concern still "
+            "open after round 3. Never write it yourself for your own change: call rubber_ducky_plan_generate instead."
+        ),
+        annotations=_IDEMPOTENT_WRITE,
+        structured_output=True,
+    )(submit_closure_response)
+    target.tool(
         name="rubber_ducky_plan_resume",
         description=(
-            "Worker: record the escalation summary when round 3 ends without "
-            "APPROVE or the reviewer returns ESCALATE. The review ends as "
-            "escalated; then stop and hand the decision to the human operator."
+            "Worker: record the escalation summary when round 3 or its closure "
+            "check ends without APPROVE, or the reviewer returns ESCALATE. Call it "
+            "when expected_event is escalation_summary. If it is rebuttal after "
+            "round 3, you can first record your answer, and request CLOSURE-CHECK if "
+            "you fixed a concern. The review ends as escalated; then stop and hand the decision to the human operator."
         ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,
     )(resume_escalation)
+    target.tool(
+        name="rubber_ducky_plan_resolve",
+        description=(
+            "Record what the human operator decided about an escalated review, in "
+            "their words, and whom they sided with. Only after they have told you "
+            "their decision. Never decide yourself."
+        ),
+        annotations=_IDEMPOTENT_WRITE,
+        structured_output=True,
+    )(record_human_decision)
 
 
 server = MCPServer(

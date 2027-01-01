@@ -1,12 +1,15 @@
 import json
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
 from langchain_core.runnables import RunnableLambda
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph.state import CompiledStateGraph
 
 from rubber_ducky.core.audit import AuditLog
 from rubber_ducky_protocol.lifecycle import InvalidTransition, ReviewStatus
-from rubber_ducky.code.models import ReviewRequest
+from rubber_ducky.code.models import Rebuttal, ReviewRequest
 from rubber_ducky.code.service import CodeReviewService
 from rubber_ducky_protocol.models import ReviewResponse
 from rubber_ducky.core.persistence import PersistenceConflict, ReviewNotFound
@@ -492,3 +495,127 @@ def test_generated_review_never_persists_runtime_credential(tmp_path: Path) -> N
         encoding="utf-8"
     )
     assert credential not in log
+
+
+class Crash(BaseException):
+    """Stands for the end of the process: nothing may catch it."""
+
+
+@pytest.mark.parametrize("method", ["put", "put_writes"])
+@pytest.mark.parametrize("crash_at", range(1, 9))
+def test_a_crash_while_saving_a_checkpoint_can_be_continued(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, crash_at: int
+) -> None:
+    revise = ReviewResponse(
+        round=1,
+        position="DISAGREE",
+        verdict="REVISE",
+        blocking_concerns=[
+            {"id": "B1", "kind": "blocking", "text": "The guard is missing."}
+        ],
+    )
+    withdrawal = Rebuttal(
+        round=1,
+        position="AGREE",
+        blocking_responses=[
+            {"concern_id": "B1", "disposition": "ACCEPT", "reason": "It is."}
+        ],
+        revised_diff="+guard = 1",
+        requesting="WITHDRAWN",
+    )
+    original = getattr(SqliteSaver, method)
+    calls = 0
+
+    def crash(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == crash_at:
+            raise Crash
+        return original(self, *args, **kwargs)
+
+    CodeReviewService(tmp_path).start("review-1", "slug", make_request())
+    monkeypatch.setattr(SqliteSaver, method, crash)
+    with suppress(Crash):
+        CodeReviewService(tmp_path).submit("review-1", "event-1", revise)
+    monkeypatch.setattr(SqliteSaver, method, original)
+
+    recovered = CodeReviewService(tmp_path)
+    recovered.submit("review-1", "event-1", revise)
+
+    state = recovered.submit("review-1", "event-2", withdrawal)
+    assert state.status is ReviewStatus.WITHDRAWN
+
+
+def test_status_reads_again_when_another_process_was_faster(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = CodeReviewService(tmp_path)
+    service.start("review-1", "slug", make_request())
+    approval = ReviewResponse(round=1, position="AGREE", verdict="APPROVE")
+    store = type(service.store)
+    load = store.load_history
+    raced = False
+
+    def load_then_lose_the_race(self, thread_id: str):
+        nonlocal raced
+        history = load(self, thread_id)
+        if not raced:
+            raced = True
+            CodeReviewService(tmp_path).submit("review-1", "event-1", approval)
+        return history
+
+    monkeypatch.setattr(store, "load_history", load_then_lose_the_race)
+
+    assert service.status("review-1").status is ReviewStatus.APPROVED
+
+
+def test_a_checkpoint_that_another_process_is_creating_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = CompiledStateGraph.get_state
+    calls = 0
+
+    def not_there_yet(self, config, **kwargs):
+        nonlocal calls
+        calls += 1
+        snapshot = original(self, config, **kwargs)
+        return snapshot._replace(values={}) if calls <= 2 else snapshot
+
+    monkeypatch.setattr(CompiledStateGraph, "get_state", not_there_yet)
+
+    state = CodeReviewService(tmp_path).start("review-1", "slug", make_request())
+
+    assert state.status is ReviewStatus.AWAITING_REVIEW_RESPONSE
+
+
+@pytest.mark.parametrize("bad", ["review 1", "-1", "a\nb", "é", ""])
+def test_an_id_that_the_audit_log_refuses_is_not_stored(tmp_path: Path, bad: str) -> None:
+    service = CodeReviewService(tmp_path)
+    approval = ReviewResponse(round=1, position="AGREE", verdict="APPROVE")
+
+    with pytest.raises(ValueError, match="thread ID"):
+        service.start(bad, "slug", make_request())
+    with pytest.raises(ReviewNotFound):
+        service.status(bad or "none")
+
+    service.start("review-1", "slug", make_request())
+    with pytest.raises(ValueError, match="event ID"):
+        service.submit("review-1", bad, approval)
+    assert service.status("review-1").status is ReviewStatus.AWAITING_REVIEW_RESPONSE
+
+
+def test_a_wrong_event_id_is_refused_before_the_model_is_called(tmp_path: Path) -> None:
+    service = CodeReviewService(tmp_path)
+    service.start("review-1", "slug", make_request())
+
+    class NoModel:
+        def create(self, *_args, **_kwargs):
+            raise AssertionError("the model was prepared")
+
+    with pytest.raises(ValueError, match="event ID"):
+        service.generate_review(
+            "review-1",
+            "review 1",
+            ReviewerModelConfig(provider="local", model="reviewer-1"),
+            factory=NoModel(),
+        )

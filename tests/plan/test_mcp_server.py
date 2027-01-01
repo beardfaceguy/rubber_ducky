@@ -32,7 +32,9 @@ def test_plan_mcp_tools_expose_validated_service_contracts(tmp_path: Path) -> No
         "rubber_ducky_plan_respond",
         "rubber_ducky_plan_generate",
         "rubber_ducky_plan_rebut",
+        "rubber_ducky_plan_respond_closure",
         "rubber_ducky_plan_resume",
+        "rubber_ducky_plan_resolve",
     }
     start_tool = next(tool for tool in tools if tool.name == "rubber_ducky_plan_start")
     assert "request" in start_tool.input_schema["properties"]
