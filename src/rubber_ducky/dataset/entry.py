@@ -148,9 +148,9 @@ def _labels(state: ReviewState) -> dict[str, Any]:
     blocking = sum(len(response.blocking_concerns) for response in state.responses)
     decision = state.human_decision
     resolved_by = {
-        ReviewStatus.ESCALATED: None,
+        ReviewStatus.APPROVED: "agents",
         ReviewStatus.RESOLVED: "human",
-    }.get(state.status, "agents")
+    }.get(state.status)
     return {
         "rounds": len(state.responses),
         "issues_found": blocking + len(state.suggestions),

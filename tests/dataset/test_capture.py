@@ -8,10 +8,11 @@ from pathlib import Path
 import pytest
 
 from rubber_ducky.code.cli import main as code_main
+from rubber_ducky.code.models import Rebuttal
 from rubber_ducky.dataset.capture import capture_finished
 from rubber_ducky.dataset.corpus import locked
 from rubber_ducky.mcp_server import server
-from rubber_ducky_protocol.models import HumanDecision
+from rubber_ducky_protocol.models import HumanDecision, ReviewResponse
 from tests.dataset.support import (
     DECISION,
     approval,
@@ -293,3 +294,53 @@ def test_looking_at_a_finished_review_does_not_collect_it(tmp_path, corpus) -> N
         asyncio.run(server.call_tool(f"rubber_ducky_{mode}_status", arguments))
 
     assert entries(corpus) == []
+
+
+@pytest.mark.parametrize(
+    "content", ["my notes\n", '{\n  "reviewer": {}\n}\n', '{"reviewer": {}}', "\n\nx"]
+)
+def test_a_file_that_is_no_dataset_stays_as_it_is(
+    tmp_path: Path, corpus: Path, caplog, content: str
+) -> None:
+    corpus.parent.mkdir()
+    corpus.write_text(content)
+
+    capture(approved(tmp_path))
+
+    assert corpus.read_text() == content
+    assert "is not a dataset" in caplog.text
+
+
+def test_a_withdrawn_review_was_resolved_by_nobody(
+    tmp_path: Path, corpus: Path
+) -> None:
+    service = start(tmp_path)
+    concern = {"id": "B1", "kind": "blocking", "text": "A key in the diff."}
+    service.submit(
+        "thread",
+        "review-1",
+        ReviewResponse(
+            round=1,
+            position="DISAGREE",
+            blocking_concerns=[concern],
+            verdict="REVISE",
+        ),
+    )
+    answer = {"concern_id": "B1", "disposition": "DISPUTE", "reason": "No."}
+    service.submit(
+        "thread",
+        "withdraw",
+        Rebuttal(
+            round=1,
+            position="DISAGREE",
+            blocking_responses=[answer],
+            revised_diff="UNCHANGED",
+            requesting="WITHDRAWN",
+        ),
+    )
+
+    capture(service)
+
+    (entry,) = entries(corpus)
+    assert entry["labels"]["final_status"] == "withdrawn"
+    assert entry["labels"]["resolved_by"] is None

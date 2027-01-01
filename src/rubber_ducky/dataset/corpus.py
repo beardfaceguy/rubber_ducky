@@ -33,6 +33,7 @@ def put(path: Path, entry: dict[str, Any]) -> None:
     The file is written anew and then swapped in, so a crash can't damage it.
     """
 
+    _check_is_corpus(path)
     line = encode(entry)
     needle = json.dumps(entry["id"]).encode()
     replaced = False
@@ -56,6 +57,19 @@ def put(path: Path, entry: dict[str, Any]) -> None:
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _check_is_corpus(path: Path) -> None:
+    """Refuse any other file, which a wrong setting could name."""
+
+    first = next((line for line in _lines(path) if line.strip()), None)
+    if first is None:
+        return
+    entry = _entry(first)
+    # A crash may have cut the line short.
+    cut_short = entry is None and first.startswith(b'{"')
+    if not cut_short and not (entry and "id" in entry and "labels" in entry):
+        raise ValueError(f"{path} is not a dataset of reviews")
 
 
 def encode(entry: dict[str, Any]) -> bytes:
