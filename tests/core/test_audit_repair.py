@@ -250,3 +250,30 @@ def test_a_log_that_was_removed_is_not_replaced_by_a_partial_one(
 
     with pytest.raises(FileNotFoundError):
         service.submit("t", "e1", REVISE)
+
+
+@pytest.mark.parametrize("old_id", ["review 1", "review/1", "-1", "é", "a" * 255 + ""])
+def test_a_journal_with_an_id_that_0_6_0_stored_can_continue(
+    tmp_path: Path, old_id: str
+) -> None:
+    service = CodeReviewService(tmp_path)
+    service.start("t", "slug", make_request())
+    service.store.append_event_once("t", old_id, REVISE)
+
+    service.submit("t", "e2", REBUTTAL)
+    service.status("t")
+
+    log = log_of(tmp_path)
+    assert log.count("## Review Response") == log.count("## Rebuttal") == 1
+    assert service.store.load_history("t").events[0].event_id == old_id
+
+
+def test_an_event_called_request_is_added_after_a_crash(tmp_path: Path) -> None:
+    service = CodeReviewService(tmp_path)
+    service.start("t", "slug", make_request())
+    service.store.append_event_once("t", "request", REVISE)
+
+    service.status("t")
+    service.status("t")
+
+    assert log_of(tmp_path).count("## Review Response") == 1

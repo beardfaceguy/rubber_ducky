@@ -626,7 +626,9 @@ rubber-ducky-dataset export --workspace /path/to/project --output reviews.jsonl
 ```
 
 Repeat `--workspace` for more projects. `--issues-only`, `--no-scrub` and
-`--payload hash` work like the settings. `rubber-ducky-dataset stats reviews.jsonl`
+`--payload hash` work like the settings, but the settings file does not apply here:
+without these options, every finished review is written, scrubbed and with its full
+payload. `rubber-ducky-dataset stats reviews.jsonl`
 counts and measures the entries. In 164 reviews of one project an entry took 30 KB in
 the middle case and 192 KB at most; gzip makes the file about four times smaller.
 

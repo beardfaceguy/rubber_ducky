@@ -306,10 +306,10 @@ def register_tools(target: MCPServer) -> None:
         name="rubber_ducky_plan_resume",
         description=(
             "Worker: record the escalation summary when round 3 or its closure "
-            "check ends without APPROVE, or the reviewer returns ESCALATE. After "
-            "round 3, if you fixed a concern, request CLOSURE-CHECK first. The "
-            "review ends as "
-            "escalated; then stop and hand the decision to the human operator."
+            "check ends without APPROVE, or the reviewer returns ESCALATE. Call it "
+            "when expected_event is escalation_summary. If it is rebuttal after "
+            "round 3, you can first record your answer, and request CLOSURE-CHECK if "
+            "you fixed a concern. The review ends as escalated; then stop and hand the decision to the human operator."
         ),
         annotations=_IDEMPOTENT_WRITE,
         structured_output=True,

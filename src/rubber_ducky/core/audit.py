@@ -59,6 +59,17 @@ def check_identifiers(thread_id: str, event_id: str | None = None) -> None:
         _validate_component(event_id, _EVENT_ID_PATTERN, "event ID")
 
 
+def loggable_event_id(event_id: str) -> str:
+    """Return an ID that the log accepts, for one that only the journal does.
+
+    Version 0.6.0 stored such IDs, and the log only needs to show them.
+    """
+
+    if _EVENT_ID_PATTERN.fullmatch(event_id):
+        return event_id
+    return "event-" + re.sub(r"[^A-Za-z0-9._:-]", "_", event_id)[:240]
+
+
 class AuditIdentityConflict(ValueError):
     """Raised when a log path belongs to a different review thread."""
 

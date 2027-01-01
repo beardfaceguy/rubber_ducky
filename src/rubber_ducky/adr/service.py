@@ -251,9 +251,7 @@ class AdrReviewService(ReviewService):
             raise PersistenceConflict("stored ADR identity does not match rebuttal")
 
         append_result = self.store.append_event_once(thread_id, event_id, rebuttal)
-        self._write_missing_audit(
-            thread_id, new_event=event_id if append_result.appended else None
-        )
+        self._write_missing_audit(thread_id)
         self._update_graph(thread_id)
         return append_result.state
 

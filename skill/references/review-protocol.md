@@ -238,8 +238,10 @@ does not resolve its concern; say what it breaks.>
   entry that depends on it.
 
 ### Escalation report
-When neither the round-3 response nor a closure check reaches consensus (or a
-party issues ESCALATE), the worker appends to the log:
+When neither the round-3 response nor a closure check reaches consensus (or the
+reviewer issues ESCALATE), the worker writes an escalation summary. After a
+round-3 response it may answer first, with CLOSURE-CHECK if it fixed a concern.
+The summary is appended to the log:
 
 ```markdown
 ## Escalation Summary

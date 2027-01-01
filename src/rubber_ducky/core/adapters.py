@@ -116,8 +116,8 @@ _REVIEWER_FIELD_RULES = (
 
 _CLOSURE_RULES = (
     "This is the closure check, not a review round. The rounds are over; the "
-    "worker says it has fixed what you left open, and its last rebuttal holds "
-    "the revision.\n"
+    "worker says it has fixed at least one concern that you left open, and its "
+    "last rebuttal holds the revision.\n"
     "- Decide for each open concern whether the revision resolves it. Read the "
     "revision itself: the worker's ACCEPT is a claim, not evidence.\n"
     "- A fix that breaks something else which must be fixed does not resolve its "

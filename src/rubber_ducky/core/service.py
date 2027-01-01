@@ -22,6 +22,7 @@ from rubber_ducky.core.audit import (
     AuditIdentityConflict,
     AuditLog,
     check_identifiers,
+    loggable_event_id,
 )
 from rubber_ducky_protocol.lifecycle import ReviewEvent, ReviewState, replay_review
 from rubber_ducky_protocol.models import HumanDecision, RebuttalBase, ReviewRequestBase
@@ -112,26 +113,26 @@ class ReviewService:
             pass
         return state
 
-    def _write_missing_audit(self, thread_id: str, new_event: str | None = None) -> None:
+    def _write_missing_audit(self, thread_id: str) -> None:
         """Add every journaled message to the log that it doesn't have yet.
 
-        A process can end between the journal and the log. ``new_event`` was
-        journaled just now, so it is missing even if its ID is "request", which
-        is also how the request itself is recorded.
+        A process can end between the journal and the log.
         """
 
-        def missing() -> list[tuple[str, ReviewRequestBase | ReviewEvent, dict]]:
+        def missing() -> list[tuple[str, str, ReviewRequestBase | ReviewEvent, dict]]:
             history = self.store.load_history(thread_id)
             done = self.store.audited_event_ids(thread_id)
-            messages = [
-                (stored.event_id, stored.event, dict(stored.metadata))
-                for stored in history.events
-                if stored.event_id not in done
-                or stored.event_id == new_event == "request"
-            ]
-            if "request" not in done:
-                messages.insert(0, ("request", history.request, {}))
-            return messages
+            messages = [("request", "request", history.request, {})]
+            for stored in history.events:
+                # "request" marks the request itself. This marker can't be the ID
+                # of another event, because of the space.
+                marker = stored.event_id
+                if marker == "request":
+                    marker = "request event"
+                messages.append(
+                    (marker, stored.event_id, stored.event, dict(stored.metadata))
+                )
+            return [message for message in messages if message[0] not in done]
 
         if not missing():
             return
@@ -146,12 +147,14 @@ class ReviewService:
                 history.request.task_id, history.audit_slug, thread_id
             )
         with audit.locked():
-            for event_id, message, metadata in missing():
+            for marker, event_id, message, metadata in missing():
                 try:
-                    self._append_audit(audit, event_id, message, metadata)
+                    self._append_audit(
+                        audit, loggable_event_id(event_id), message, metadata
+                    )
                 except ArtifactConflict as error:
                     raise PersistenceConflict(str(error)) from error
-                self.store.mark_event_audited(thread_id, event_id)
+                self.store.mark_event_audited(thread_id, marker)
 
     def _open_or_create_audit(
         self,
@@ -245,9 +248,7 @@ class ReviewService:
             event,
             metadata=metadata,
         )
-        self._write_missing_audit(
-            thread_id, new_event=event_id if result.appended else None
-        )
+        self._write_missing_audit(thread_id)
         self._update_graph(thread_id)
         return result.state
 
