@@ -604,32 +604,19 @@ entry can't be written, the review still succeeds and a warning goes to stderr. 
 reviews and the test reviews of `rubber-ducky-measure` are not collected.
 
 **Privacy.** The file stays on your computer, readable only by your account. With
-`scrub` on, the usual ways to write these are replaced before an entry is written:
+`scrub` on, common secrets and personal details are replaced before an entry is written:
 
-- private keys, and keys that start the way a known provider's keys do;
-- passwords in URLs, connection strings and `curl -u`, `Authorization` headers and
-  `Cookie` headers;
-- values given to a name with `password`, `passwd`, `pass`, `pwd`, `passphrase`,
-  `secret`, `token`, `credential`, or a word such as `api`, `access`, `private`,
-  `signing` or `encryption` before `key`: `name = "value"` in code, `"name": "value"`
-  in JSON, `name: value` in YAML, `NAME=value` in `.env` files, and `--name value`;
-  but not to a name that ends in a word such as `url`, `path`, `type`, `name` or `limit`;
+- private keys, and keys that start the way a well-known provider's keys do;
+- passwords in URLs;
+- values with a letter and a digit, of 8 characters or more, that are assigned to a name
+  with `password`, `passphrase`, `secret`, `token`, `credential`, or `api`, `access` or
+  `private` before `key`, such as `password = "..."` or `DB_PASSWORD=...`;
+- most long random text, such as `hV7kQz2mXw9RtLp4Bs8c`;
 - email addresses, and the account name in a home folder.
 
-It looks for patterns, so it can't find everything. For example, these stay in:
-
-- names of people, projects and accounts;
-- secrets that nothing marks as one, for example in a sentence;
-- short values: under 6 characters, or under 8 without quotes in YAML and code;
-- values that look like something else: a variable (`"DB_PASSWORD"`, `$password`), a
-  file path, or a placeholder in brackets;
-- values without quotes that look like a word, a number or a name, such as
-  `password: letters`, `password: 12345678` or `password: my_pass_123`. Random letters
-  without a digit count as a word.
-
-Sometimes harmless text is replaced too.
-`payload: hash` leaves out the code itself, but not what the messages say about it.
-Read the entries before you share them.
+This is best effort: other secrets and names stay in, and sometimes harmless text is
+replaced. Read the entries before you share them. `payload: hash` leaves out the code
+itself, but not what the messages say about it.
 
 To collect reviews made earlier, or with other settings, write them to a new file. The
 journals are not changed:
